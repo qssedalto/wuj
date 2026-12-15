@@ -42,5 +42,7 @@ jobs:
           test "$(printf '%s\n' "$stats" | head -n 1)" = 18.0
           runtime=$(./target/release/wuj examples/运行时.wuj)
           test "$runtime" = "$(printf '4.0\n60\n真')"
+          notation=$(./target/release/wuj examples/自然数学.wuj)
+          test "$(printf '%s\n' "$notation" | head -n 1)" = 17
       - name: PTY paste smoke test
         run: python3 tests/pty_paste.py

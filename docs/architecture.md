@@ -31,3 +31,5 @@ Interpreter 管理持久化 VM，CLI 和 REPL 共用此入口；不另外实现�
 ## 后续
 
 源码位置精细化（列号及原始字符跨度）、完整异常对象、终端行编辑。当前运行错误仍以 String 承载，尚未形成语言级异常对象。
+
+0.7.0：notation.rs（符号词法）、notation_runtime.rs（集合、数学临时帧及数值求值）、probability.rs（分布及事件）、science.rs（分位数及线性代数）、python_compat.rs（英文内置函数）。所有语法仍共用 AST、compiler 和 WujVM。
