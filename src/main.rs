@@ -3,30 +3,30 @@ use wuj::{compile_program, Vm};
 
 fn main() {
     if let Err(e) = entry() {
-        eprintln!("戊甲错误：{e}");
+        eprintln!("甲 & 戊错误：{e}");
         std::process::exit(1);
     }
 }
 
 fn repl(vm: &mut Vm) -> Result<(), String> {
-    println!("戊甲 Wuj {} · 输入退出结束", env!("CARGO_PKG_VERSION"));
+    println!("甲 & 戊 Wuj {} · 输入退出结束", env!("CARGO_PKG_VERSION"));
     let mut buffer = String::new();
     loop {
-        print!("{}", if buffer.is_empty() { "戊甲 > " } else { "... > " });
+        print!("{}", if buffer.is_empty() { "甲 & 戊 > " } else { "... > " });
         io::stdout().flush().map_err(|e| e.to_string())?;
         let mut line = String::new();
         if io::stdin().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            if !buffer.is_empty() { eprintln!("戊甲错误：输入结束，未完成的语句块已丢弃"); }
+            if !buffer.is_empty() { eprintln!("甲 & 戊错误：输入结束，未完成的语句块已丢弃"); }
             break;
         }
         if line.trim() == "退出" { break; }
         buffer.push_str(&line);
         match compile_program(&buffer, true) {
             Err(e) if e.incomplete => continue,
-            Err(e) => eprintln!("戊甲错误：{e}"),
+            Err(e) => eprintln!("甲 & 戊错误：{e}"),
             Ok(code) => match vm.run(&code) {
                 Ok(out) => for x in out { println!("{x}"); },
-                Err(e) => eprintln!("戊甲错误：{e}"),
+                Err(e) => eprintln!("甲 & 戊错误：{e}"),
             }
         }
         buffer.clear();
@@ -39,7 +39,7 @@ fn entry() -> Result<(), String> {
     let mut vm = Vm::default();
     match args.as_slice() {
         [] => repl(&mut vm)?,
-        [flag] if flag == "--version" => println!("戊甲 Wuj {}", env!("CARGO_PKG_VERSION")),
+        [flag] if flag == "--version" => println!("甲 & 戊 Wuj {}", env!("CARGO_PKG_VERSION")),
         [flag] if flag == "--help" || flag == "-h" => {
             println!("用法：wuj [--version | run 文件 | dis 文件 | check 文件]");
         }
