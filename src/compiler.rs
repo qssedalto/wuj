@@ -1,4 +1,6 @@
-use crate::parser::{self, Diagnostic, Expr, Kind, Statement};
+use crate::ast::{Expr, Kind, Statement};
+use crate::diagnostic::Diagnostic;
+use crate::parser;
 use crate::value::{Op, Value};
 
 #[derive(Debug, Clone, PartialEq)]

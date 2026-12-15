@@ -1,14 +1,7 @@
 use crate::value::{Op, Value};
 use crate::punctuation::{normalize, quote_end};
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Token {
-    Word(String), Literal(Value), Operator(Op), Left, Right, Colon, Assign, Comma, Separator,
-}
-
-pub(crate) fn reserved(s: &str) -> bool {
-    matches!(s, "定义" | "为" | "输出" | "如果" | "否则" | "结束" | "当" | "对于" | "从" | "到" | "真" | "假" | "且" | "或" | "非" | "退出" | "函数" | "返回" | "空")
-}
+use crate::token::Token;
 
 pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
     let normalized = normalize(s);

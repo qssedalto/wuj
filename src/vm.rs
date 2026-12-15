@@ -1,4 +1,7 @@
 use crate::compiler::{compile, Instruction};
+use crate::diagnostic::runtime_trace;
+use crate::environment::Environment;
+use crate::stdlib;
 use crate::value::{binary, boolean, unary, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -12,7 +15,7 @@ struct Function {
 }
 
 pub struct Vm {
-    globals: HashMap<String, Value>,
+    globals: Environment,
     functions: HashMap<String, Function>,
     instruction_limit: usize,
 }
@@ -20,7 +23,7 @@ pub struct Vm {
 impl Default for Vm {
     fn default() -> Self {
         Self {
-            globals: HashMap::new(),
+            globals: Environment::default(),
             functions: HashMap::new(),
             instruction_limit: DEFAULT_LIMIT,
         }
@@ -38,13 +41,13 @@ struct Frame {
     code: Arc<[Instruction]>,
     pc: usize,
     line: usize,
-    locals: Option<HashMap<String, Value>>,
+    locals: Option<Environment>,
     stack: Vec<Value>,
     ranges: Vec<RangeFrame>,
 }
 
 impl Frame {
-    fn new(name: String, code: Arc<[Instruction]>, locals: Option<HashMap<String, Value>>) -> Self {
+    fn new(name: String, code: Arc<[Instruction]>, locals: Option<Environment>) -> Self {
         Self { name, code, pc: 0, line: 1, locals, stack: Vec::new(), ranges: Vec::new() }
     }
 
@@ -52,7 +55,7 @@ impl Frame {
         self.stack.pop().ok_or_else(|| "操作数栈为空".into())
     }
 
-    fn bindings<'a>(&'a mut self, globals: &'a mut HashMap<String, Value>) -> &'a mut HashMap<String, Value> {
+    fn bindings<'a>(&'a mut self, globals: &'a mut Environment) -> &'a mut Environment {
         self.locals.as_mut().unwrap_or(globals)
     }
 }
@@ -65,11 +68,7 @@ fn integer(v: Value) -> Result<i64, String> {
 }
 
 fn trace(frames: &[Frame], message: &str) -> String {
-    let mut result = message.to_string();
-    for frame in frames.iter().rev() {
-        result.push_str(&format!("\n  在 {}，第 {} 行", frame.name, frame.line));
-    }
-    result
+    runtime_trace(message, frames.iter().rev().map(|frame| (frame.name.as_str(), frame.line)))
 }
 
 impl Vm {
@@ -129,20 +128,16 @@ impl Vm {
             Instruction::Line(n) => frame.line = n,
             Instruction::Constant(v) => frame.stack.push(v),
             Instruction::Load(n) => {
-                let value = frame.locals.as_ref().and_then(|m| m.get(&n))
-                    .or_else(|| self.globals.get(&n)).cloned()
-                    .ok_or_else(|| format!("未定义变量：{n}"))?;
+                let value = Environment::resolve(frame.locals.as_ref(), &self.globals, &n)?.clone();
                 frame.stack.push(value);
             }
             Instruction::Store(n) => {
                 let value = frame.pop()?;
-                frame.bindings(&mut self.globals).insert(n, value);
+                frame.bindings(&mut self.globals).define(n, value);
             }
             Instruction::Assign(n) => {
                 let value = frame.pop()?;
-                let slot = frame.bindings(&mut self.globals).get_mut(&n)
-                    .ok_or_else(|| format!("未定义当前作用域变量：{n}"))?;
-                *slot = value;
+                frame.bindings(&mut self.globals).assign(&n, value)?;
             }
             Instruction::Unary(op) => {
                 let v = frame.pop()?;
@@ -166,7 +161,7 @@ impl Vm {
                         _ => value.to_string(),
                     };
                     output(&text)?;
-                    self.globals.insert("_".into(), value);
+                    self.globals.define("_".into(), value);
                 }
             }
             Instruction::Pop => { frame.pop()?; }
@@ -180,7 +175,7 @@ impl Vm {
                 if start > end {
                     frame.pc = target;
                 } else {
-                    frame.bindings(&mut self.globals).insert(n.clone(), Value::Int(start));
+                    frame.bindings(&mut self.globals).define(n.clone(), Value::Int(start));
                     frame.ranges.push(RangeFrame { name: n, current: start, end });
                 }
             }
@@ -190,7 +185,7 @@ impl Vm {
                     range.current += 1;
                     let name = range.name.clone();
                     let value = Value::Int(range.current);
-                    frame.bindings(&mut self.globals).insert(name, value);
+                    frame.bindings(&mut self.globals).define(name, value);
                     frame.pc = target;
                 } else {
                     frame.ranges.pop();
@@ -201,14 +196,22 @@ impl Vm {
                 self.functions.insert(name, Function { params, code: Arc::from(body) });
             }
             Instruction::Call(name, count) => {
+                let start = frame.stack.len().checked_sub(count).ok_or("操作数栈为空")?;
+                if !self.functions.contains_key(&name) {
+                    let args = &frame.stack[start..];
+                    let value = stdlib::call(&name, args)
+                        .ok_or_else(|| format!("未定义函数：{name}"))??;
+                    frame.stack.truncate(start);
+                    frame.stack.push(value);
+                    return Ok(());
+                }
                 if depth >= MAX_FRAMES { return Err("函数调用深度超过上限".into()); }
                 let function = self.functions.get(&name).ok_or_else(|| format!("未定义函数：{name}"))?;
                 if count != function.params.len() {
                     return Err(format!("函数 {name} 需要 {} 个参数，实际收到 {count} 个", function.params.len()));
                 }
-                let start = frame.stack.len().checked_sub(count).ok_or("操作数栈为空")?;
                 let args = frame.stack.split_off(start);
-                let locals = function.params.iter().cloned().zip(args).collect();
+                let locals = Environment::from_parameters(&function.params, args);
                 let code = Arc::clone(&function.code);
                 frames.push(Frame::new(name, code, Some(locals)));
                 return Ok(());

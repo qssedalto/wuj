@@ -1,52 +1,8 @@
-use crate::lexer::{lex, reserved, Token};
+use crate::ast::{Expr, Kind, Statement};
+use crate::diagnostic::{error, Diagnostic};
+use crate::lexer::lex;
+use crate::token::{reserved, Token};
 use crate::value::{Op, Value};
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub line: usize,
-    pub message: String,
-    pub incomplete: bool,
-}
-
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "第 {} 行：{}", self.line, self.message)
-    }
-}
-impl std::error::Error for Diagnostic {}
-
-fn error(line: usize, message: impl Into<String>) -> Diagnostic {
-    Diagnostic { line, message: message.into(), incomplete: false }
-}
-
-#[derive(Debug)]
-pub(crate) enum Expr {
-    Literal(Value),
-    Name(String),
-    Call(String, Vec<Expr>),
-    Unary(Op, Box<Expr>),
-    Binary(Op, Box<Expr>, Box<Expr>),
-}
-
-#[derive(Debug)]
-pub(crate) struct Statement {
-    pub line: usize,
-    pub kind: Kind,
-}
-
-#[derive(Debug)]
-pub(crate) enum Kind {
-    Function(String, Vec<String>, Vec<Statement>),
-    Return(Expr),
-    Define(String, Expr),
-    Assign(String, Expr),
-    Print(Expr),
-    Evaluate(Expr),
-    If(Expr, Vec<Statement>, Vec<Statement>),
-    While(Expr, Vec<Statement>),
-    For(String, Expr, Expr, Vec<Statement>),
-}
 
 struct Expressions<'a> {
     tokens: &'a [Token],
