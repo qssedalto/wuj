@@ -19,7 +19,7 @@ fn determinant(mut a:Vec<Vec<f64>>)->Result<Value,String>{
     for k in 0..n{
         let p=pivot(&a,k);
         if a[p][k]==0.0{return finite(0.0);}
-        if p!=k{a.swap(p,k);det=-det;}
+        if p!=k{a.swap(p,k);det = -det;}
         let d=a[k][k];det*=d;
         let row=a[k].clone();
         for r in a.iter_mut().skip(k+1){
