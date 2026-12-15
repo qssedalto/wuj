@@ -110,7 +110,7 @@ pub(crate) fn call(name: &str, args: &[Value]) -> Option<Result<Value, String>> 
             match name {
                 "最小值" => finite(numbers[0]),
                 "最大值" => finite(numbers[numbers.len()-1]),
-                "中位数" => { let m = numbers.len()/2; finite(if numbers.len()%2 == 0 { numbers[m-1]/2.0 + numbers[m]/2.0 } else { numbers[m] }) }
+                "中位数" => { let m = numbers.len()/2; finite(if numbers.len().is_multiple_of(2) { numbers[m-1]/2.0 + numbers[m]/2.0 } else { numbers[m] }) }
                 _ => Ok(Value::List(numbers.into_iter().map(Value::Float).collect::<Vec<_>>().into())),
             }
         }

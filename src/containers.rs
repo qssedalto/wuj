@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 pub(crate) fn map(pairs: Vec<Value>) -> Result<Value, String> {
     let mut result = BTreeMap::new();
-    for pair in pairs.chunks_exact(2) {
+    let (pairs, remainder) = pairs.as_chunks::<2>();
+    if !remainder.is_empty() { return Err("字典键值对不完整".into()); }
+    for pair in pairs {
         let Value::Text(key) = &pair[0] else { return Err("字典键必须为文本".into()); };
         result.insert(key.clone(), pair[1].clone());
     }

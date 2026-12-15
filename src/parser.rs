@@ -274,9 +274,10 @@ pub(crate) fn parse(source: &str) -> Result<Vec<Statement>, Diagnostic> {
                 Token::Left => nesting.push(Token::Right),
                 Token::ListLeft => nesting.push(Token::ListRight),
                 Token::MapLeft => nesting.push(Token::MapRight),
-                Token::Right | Token::ListRight | Token::MapRight => {
-                    if nesting.pop().as_ref() != Some(&token) { return Err(error(line_no, "括号不匹配")); }
-                }
+                Token::Right | Token::ListRight | Token::MapRight
+                    if nesting.pop().as_ref() != Some(&token) => {
+                        return Err(error(line_no, "括号不匹配"));
+                    }
                 _ => {}
             }
             pending.push(token);
