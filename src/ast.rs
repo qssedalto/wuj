@@ -5,6 +5,9 @@ use crate::value::{Op, Value};
 pub(crate) enum Expr {
     Literal(Value),
     Name(String),
+    Compare(Box<Expr>, Vec<(Op, Expr)>),
+    Set(Vec<Expr>),
+    Fold(String, Box<Expr>, Box<Expr>, Box<Expr>, bool),
     List(Vec<Expr>),
     Tuple(Vec<Expr>),
     Map(Vec<(Expr, Expr)>),
@@ -30,7 +33,6 @@ pub(crate) enum Kind {
     SetIndex(String, Vec<Expr>, Expr),
     Return(Expr),
     Define(String, Expr),
-    Assign(String, Expr),
     Print(Expr),
     Evaluate(Expr),
     If(Expr, Vec<Statement>, Vec<Statement>),

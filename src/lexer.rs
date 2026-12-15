@@ -2,6 +2,7 @@ use crate::value::{Op, Value};
 use crate::punctuation::{normalize, quote_end};
 
 use crate::token::Token;
+use crate::notation::superscript;
 
 pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
     let normalized = normalize(s);
@@ -47,7 +48,12 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
                         n.push(chars.next().unwrap());
                     }
                 }
-                if matches!(chars.peek(), Some(&('e' | 'E'))) {
+                let exponent = matches!(chars.peek(), Some(&('e' | 'E'))) && {
+                    let mut look = chars.clone();
+                    look.next();
+                    matches!(look.peek(), Some(c) if c.is_ascii_digit() || *c == '+' || *c == '-')
+                };
+                if exponent {
                     float = true;
                     n.push(chars.next().unwrap());
                     if matches!(chars.peek(), Some(&('+' | '-'))) {
@@ -71,13 +77,15 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             }
             '+' => Token::Operator(Op::Add),
             '-' | '−' => Token::Operator(Op::Sub),
-            '*' | '×' => Token::Operator(Op::Mul),
+            '*' if chars.next_if_eq(&'*').is_some() => Token::Operator(Op::Pow),
+            '*' | '×' | '·' | '⋅' => Token::Operator(Op::Mul),
+            '/' if chars.next_if_eq(&'/').is_some() => Token::Operator(Op::FloorDiv),
             '/' | '÷' => Token::Operator(Op::Div),
             '%' => Token::Operator(Op::Rem),
             '=' if chars.next_if_eq(&'=').is_some() => Token::Operator(Op::Eq),
             '=' => Token::Assign,
             '!' if chars.next_if_eq(&'=').is_some() => Token::Operator(Op::Ne),
-            '!' => Token::Operator(Op::Not),
+            '!' => Token::Bang,
             '<' if chars.next_if_eq(&'=').is_some() => Token::Operator(Op::Le),
             '<' => Token::Operator(Op::Lt),
             '>' if chars.next_if_eq(&'=').is_some() => Token::Operator(Op::Ge),
@@ -85,6 +93,32 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             '≤' => Token::Operator(Op::Le),
             '≥' => Token::Operator(Op::Ge),
             '≠' => Token::Operator(Op::Ne),
+            '¬' => Token::Operator(Op::Not),
+            '∧' => Token::Operator(Op::And),
+            '∨' => Token::Operator(Op::Or),
+            '∈' => Token::Operator(Op::In),
+            '∉' => Token::Operator(Op::NotIn),
+            '∪' => Token::Operator(Op::Union),
+            '∩' => Token::Operator(Op::Intersect),
+            '∖' => Token::Operator(Op::Difference),
+            '⊆' => Token::Operator(Op::Subset),
+            '⊂' => Token::Operator(Op::ProperSubset),
+            '⊇' => Token::Operator(Op::Superset),
+            '⊃' => Token::Operator(Op::ProperSuperset),
+            '∅' => Token::Literal(Value::Set(Vec::new().into())),
+            '√' => Token::Root(2), '∛' => Token::Root(3), '∜' => Token::Root(4),
+            '|' => Token::Bar,
+            '~' | '∼' => Token::Tilde,
+            'Σ' | '∑' => Token::Fold(false),
+            'Π' | '∏' => Token::Fold(true),
+            c if superscript(c).is_some() || c == '⁻' || c == '⁺' => {
+                let mut exponent = String::new();
+                exponent.push(match c { '⁻' => '-', '⁺' => '+', _ => superscript(c).unwrap() });
+                while let Some(digit) = chars.peek().and_then(|c| superscript(*c)) {
+                    chars.next(); exponent.push(digit);
+                }
+                Token::SupPower(exponent.parse().map_err(|_| "无效上标整数幂")?)
+            }
             '(' | '（' => Token::Left,
             ')' | '）' => Token::Right,
             '[' => Token::ListLeft, ']' => Token::ListRight,
@@ -96,16 +130,20 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             ';' => Token::Separator,
             c if c.is_alphabetic() || c == '_' => {
                 let mut word = c.to_string();
-                while chars.peek().is_some_and(|x| x.is_alphanumeric() || *x == '_') {
+                while chars.peek().is_some_and(|x| superscript(*x).is_none() && (x.is_alphanumeric() || *x == '_' || ('\u{0300}'..='\u{036f}').contains(x))) {
                     word.push(chars.next().unwrap());
                 }
                 match word.as_str() {
-                    "空" => Token::Literal(Value::Null),
-                    "真" => Token::Literal(Value::Bool(true)),
-                    "假" => Token::Literal(Value::Bool(false)),
+                    "空" | "None" => Token::Literal(Value::Null),
+                    "真" | "True" => Token::Literal(Value::Bool(true)),
+                    "假" | "False" => Token::Literal(Value::Bool(false)),
                     "且" => Token::Operator(Op::And),
                     "或" => Token::Operator(Op::Or),
                     "非" => Token::Operator(Op::Not),
+                    "and" => Token::Operator(Op::PyAnd),
+                    "or" => Token::Operator(Op::PyOr),
+                    "not" => Token::Operator(Op::PyNot),
+                    "in" => Token::Operator(Op::In),
                     _ => Token::Word(word),
                 }
             }

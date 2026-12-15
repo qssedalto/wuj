@@ -50,23 +50,33 @@ impl Expressions<'_> {
                     Expr::Name(n)
                 } else {
                     self.pos += 1;
-                    let mut args = Vec::new();
-                    if self.tokens.get(self.pos) != Some(&Token::Right) {
-                        loop {
-                            args.push(self.parse(0, depth + 1)?);
-                            if self.tokens.get(self.pos) != Some(&Token::Comma) { break; }
-                            self.pos += 1;
-                        }
-                    }
-                    if self.tokens.get(self.pos) != Some(&Token::Right) {
-                        return Err("函数调用缺少右括号".into());
-                    }
-                    self.pos += 1;
+                    let args = self.sequence(Token::Right, depth)?;
                     Expr::Call(n, args)
                 }
             },
-            Token::Operator(op @ (Op::Sub | Op::Not)) => {
-                Expr::Unary(op, Box::new(self.parse(7, depth + 1)?))
+            Token::Operator(op @ (Op::Sub | Op::Add | Op::Not | Op::PyNot)) => {
+                Expr::Unary(op, Box::new(self.parse(if op == Op::PyNot { 3 } else { 7 }, depth + 1)?))
+            }
+            Token::Bang => Expr::Unary(Op::Not, Box::new(self.parse(7, depth + 1)?)),
+            Token::Root(n) => Expr::Unary(match n { 2 => Op::Sqrt, 3 => Op::Cbrt, _ => Op::FourthRoot }, Box::new(self.parse(9, depth + 1)?)),
+            Token::Bar => {
+                let inner = self.parse(0, depth + 1)?;
+                self.expect(&Token::Bar)?;
+                Expr::Unary(Op::Abs, Box::new(inner))
+            }
+            Token::Fold(product) => {
+                self.expect(&Token::ListLeft)?;
+                let Some(Token::Word(n)) = self.tokens.get(self.pos) else { return Err("求和/连乘需要索引变量".into()); };
+                let n = n.clone();
+                if reserved(&n) { return Err("无效求和索引".into()); }
+                self.pos += 1;
+                self.expect(&Token::Assign)?;
+                let start = self.parse(0, depth + 1)?;
+                self.expect(&Token::Comma)?;
+                let end = self.parse(0, depth + 1)?;
+                self.expect(&Token::ListRight)?;
+                let body = self.parse(0, depth + 1)?;
+                Expr::Fold(n, Box::new(start), Box::new(end), Box::new(body), product)
             }
             Token::Left => {
                 if self.take(&Token::Right) { Expr::Tuple(Vec::new()) }
@@ -81,23 +91,42 @@ impl Expressions<'_> {
             }
             Token::ListLeft => Expr::List(self.sequence(Token::ListRight, depth)?),
             Token::MapLeft => {
-                let mut pairs = Vec::new();
-                if !self.take(&Token::MapRight) {
-                    loop {
-                        let key = self.parse(0, depth + 1)?;
-                        self.expect(&Token::Colon)?;
-                        let value = self.parse(0, depth + 1)?;
-                        pairs.push((key, value));
-                        if self.take(&Token::MapRight) { break; }
-                        self.expect(&Token::Comma)?;
-                        if self.take(&Token::MapRight) { break; }
+                if self.take(&Token::MapRight) { Expr::Map(Vec::new()) }
+                else {
+                    let first = self.parse(0, depth + 1)?;
+                    if self.take(&Token::Colon) {
+                        let mut pairs = vec![(first, self.parse(0, depth + 1)?)];
+                        while !self.take(&Token::MapRight) {
+                            self.expect(&Token::Comma)?;
+                            if self.take(&Token::MapRight) { break; }
+                            let key = self.parse(0, depth + 1)?;
+                            self.expect(&Token::Colon)?;
+                            pairs.push((key, self.parse(0, depth + 1)?));
+                        }
+                        Expr::Map(pairs)
+                    } else {
+                        let mut items = vec![first];
+                        if !self.take(&Token::MapRight) {
+                            self.expect(&Token::Comma)?;
+                            items.extend(self.sequence(Token::MapRight, depth)?);
+                        }
+                        Expr::Set(items)
                     }
                 }
-                Expr::Map(pairs)
             }
             _ => return Err("无效表达式".into()),
         };
         loop {
+            if let Some(Token::SupPower(power)) = self.tokens.get(self.pos) {
+                let power = *power;
+                self.pos += 1;
+                left = Expr::Binary(Op::Pow, Box::new(left), Box::new(Expr::Literal(Value::Int(power))));
+                continue;
+            }
+            if self.take(&Token::Bang) {
+                left = Expr::Unary(Op::Factorial, Box::new(left));
+                continue;
+            }
             if self.take(&Token::ListLeft) {
                 let first = self.optional_bound(depth)?;
                 if self.take(&Token::Colon) {
@@ -111,13 +140,26 @@ impl Expressions<'_> {
                 }
                 continue;
             }
-            let Some(Token::Operator(op)) = self.tokens.get(self.pos) else { break; };
-            let op = *op;
+            let implicit = match self.tokens.get(self.pos) {
+                Some(Token::Word(n)) if !reserved(n) => matches!(self.tokens.get(self.pos.wrapping_sub(1)), Some(Token::Literal(Value::Int(_) | Value::Float(_)) | Token::Right | Token::SupPower(_) | Token::Bang)),
+                Some(Token::Left | Token::Root(_)) => matches!(self.tokens.get(self.pos.wrapping_sub(1)), Some(Token::Literal(Value::Int(_) | Value::Float(_)) | Token::Right | Token::SupPower(_) | Token::Bang)),
+                _ => false,
+            };
+            let (op, consumed) = if implicit { (Op::Mul, 0) }
+                else if let Some(Token::Operator(op)) = self.tokens.get(self.pos) {
+                    if *op == Op::PyNot && self.tokens.get(self.pos+1) == Some(&Token::Operator(Op::In)) { (Op::NotIn, 2) }
+                    else { (*op, 1) }
+                } else { break; };
             let Some(p) = op.precedence() else { break; };
             if p < min { break; }
-            self.pos += 1;
+            self.pos += consumed;
             let right = self.parse(if op == Op::Pow { p } else { p + 1 }, depth + 1)?;
-            left = Expr::Binary(op, Box::new(left), Box::new(right));
+            if op.is_comparison() {
+                match left {
+                    Expr::Compare(first, mut rest) => { rest.push((op, right)); left = Expr::Compare(first, rest); }
+                    _ => left = Expr::Compare(Box::new(left), vec![(op, right)]),
+                }
+            } else { left = Expr::Binary(op, Box::new(left), Box::new(right)); }
         }
         Ok(left)
     }
@@ -158,11 +200,11 @@ impl Program {
             if depth > 64 { return Err(error(line, "语句块嵌套过深")); }
             self.pos += 1;
             let kind = match tokens.as_slice() {
-                [Token::Word(k), rest @ ..] if k == "引入" => {
+                [Token::Word(k), rest @ ..] if k == "引入" || k == "import" => {
                     if depth != 0 { return Err(error(line, "引入只能在模块顶层使用")); }
                     match rest {
                         [Token::Word(module)] => Kind::Import(module.clone(), name(module, line)?, true),
-                        [Token::Word(module), Token::Word(link), Token::Word(alias)] if link == "为" => Kind::Import(module.clone(), name(alias, line)?, true),
+                        [Token::Word(module), Token::Word(link), Token::Word(alias)] if link == "为" || link == "as" => Kind::Import(module.clone(), name(alias, line)?, true),
                         [Token::Literal(Value::Text(path)), Token::Word(link), Token::Word(alias)] if link == "为" => Kind::Import(path.clone(), name(alias, line)?, false),
                         _ => return Err(error(line, "引入语法：引入 数学 或 引入 「文件.wuj」 为 名称")),
                     }
@@ -284,11 +326,23 @@ impl Program {
                     self.end(line)?;
                     Kind::For(n, start, end, body)
                 }
-                [Token::Word(n), Token::Assign, rest @ ..] => Kind::Assign(name(n, line)?, expression(rest, line)?),
+                [Token::Word(n), Token::Assign | Token::Tilde, rest @ ..] => Kind::Define(name(n, line)?, expression(rest, line)?),
                 _ => {
                     let mut p = Expressions { tokens: &tokens, pos: 0 };
                     let target = p.parse(0, 0).map_err(|e| error(line, e))?;
                     if p.take(&Token::Assign) {
+                        if let Expr::Call(n, args) = target {
+                            if depth != 0 || n.contains('.') { return Err(error(line, "数学函数只能在模块顶层定义")); }
+                            let mut params = Vec::new();
+                            for arg in args {
+                                let Expr::Name(param) = arg else { return Err(error(line, "数学函数参数必须是变量名")); };
+                                if param.contains('.') || params.iter().any(|(n, _)| n == &param) { return Err(error(line, "无效或重复参数")); }
+                                params.push((param, None));
+                            }
+                            let body = expression(&tokens[p.pos..], line)?;
+                            statements.push(Statement { line, kind: Kind::Function(n, params, None, vec![Statement { line, kind: Kind::Return(body) }]) });
+                            continue;
+                        }
                         let mut path = Vec::new();
                         let mut target = target;
                         let root = loop {
