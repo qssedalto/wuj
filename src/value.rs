@@ -1,0 +1,122 @@
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Text(String),
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(n) => write!(f, "{n}"),
+            Self::Float(n) => write!(f, "{n:?}"),
+            Self::Bool(b) => f.write_str(if *b { "真" } else { "假" }),
+            Self::Text(s) => f.write_str(s),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Add, Sub, Mul, Div, Rem, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Not,
+}
+
+impl Op {
+    pub(crate) fn precedence(self) -> Option<u8> {
+        Some(match self {
+            Self::Or => 1,
+            Self::And => 2,
+            Self::Eq | Self::Ne => 3,
+            Self::Lt | Self::Le | Self::Gt | Self::Ge => 4,
+            Self::Add | Self::Sub => 5,
+            Self::Mul | Self::Div | Self::Rem => 6,
+            Self::Not => return None,
+        })
+    }
+}
+
+pub(crate) fn boolean(v: Value) -> Result<bool, String> {
+    match v {
+        Value::Bool(b) => Ok(b),
+        _ => Err("条件及逻辑运算需要布尔值".into()),
+    }
+}
+
+fn finite(n: f64) -> Result<Value, String> {
+    if n.is_finite() { Ok(Value::Float(n)) } else { Err("浮点运算超出有限范围".into()) }
+}
+
+pub(crate) fn unary(op: Op, v: Value) -> Result<Value, String> {
+    match (op, v) {
+        (Op::Not, v) => Ok(Value::Bool(!boolean(v)?)),
+        (Op::Sub, Value::Int(n)) => n.checked_neg().map(Value::Int).ok_or_else(|| "整数溢出".into()),
+        (Op::Sub, Value::Float(n)) => finite(-n),
+        _ => Err("无效的单目运算".into()),
+    }
+}
+
+fn float_binary(op: Op, a: f64, b: f64) -> Result<Value, String> {
+    if matches!(op, Op::Div | Op::Rem) && b == 0.0 {
+        return Err("除数不能为零".into());
+    }
+    match op {
+        Op::Add => finite(a + b),
+        Op::Sub => finite(a - b),
+        Op::Mul => finite(a * b),
+        Op::Div => finite(a / b),
+        Op::Rem => finite(a % b),
+        Op::Eq => Ok(Value::Bool(a == b)),
+        Op::Ne => Ok(Value::Bool(a != b)),
+        Op::Lt => Ok(Value::Bool(a < b)),
+        Op::Le => Ok(Value::Bool(a <= b)),
+        Op::Gt => Ok(Value::Bool(a > b)),
+        Op::Ge => Ok(Value::Bool(a >= b)),
+        _ => Err("无效的浮点运算".into()),
+    }
+}
+
+// Mixed integer/float operations use IEEE 754 binary64 conversion.
+pub(crate) fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
+    match (a, b) {
+        (Value::Int(a), Value::Int(b)) => {
+            if matches!(op, Op::Div | Op::Rem) && b == 0 {
+                return Err("除数不能为零".into());
+            }
+            let n = match op {
+                Op::Add => a.checked_add(b),
+                Op::Sub => a.checked_sub(b),
+                Op::Mul => a.checked_mul(b),
+                Op::Div => a.checked_div(b),
+                Op::Rem => a.checked_rem(b),
+                Op::Eq => return Ok(Value::Bool(a == b)),
+                Op::Ne => return Ok(Value::Bool(a != b)),
+                Op::Lt => return Ok(Value::Bool(a < b)),
+                Op::Le => return Ok(Value::Bool(a <= b)),
+                Op::Gt => return Ok(Value::Bool(a > b)),
+                Op::Ge => return Ok(Value::Bool(a >= b)),
+                _ => return Err("无效的整数运算".into()),
+            };
+            n.map(Value::Int).ok_or_else(|| "整数运算溢出".into())
+        }
+        (Value::Float(a), Value::Float(b)) => float_binary(op, a, b),
+        (Value::Int(a), Value::Float(b)) => float_binary(op, a as f64, b),
+        (Value::Float(a), Value::Int(b)) => float_binary(op, a, b as f64),
+        (Value::Text(a), Value::Text(b)) => match op {
+            Op::Add => Ok(Value::Text(a + &b)),
+            Op::Eq => Ok(Value::Bool(a == b)),
+            Op::Ne => Ok(Value::Bool(a != b)),
+            _ => Err("文本仅支持拼接和相等比较".into()),
+        },
+        (Value::Bool(a), Value::Bool(b)) => match op {
+            Op::Eq => Ok(Value::Bool(a == b)),
+            Op::Ne => Ok(Value::Bool(a != b)),
+            Op::And => Ok(Value::Bool(a && b)),
+            Op::Or => Ok(Value::Bool(a || b)),
+            _ => Err("无效的布尔运算".into()),
+        },
+        _ => Err("数据类型不匹配".into()),
+    }
+}

@@ -1,0 +1,117 @@
+use crate::parser::{self, Diagnostic, Expr, Kind, Statement};
+use crate::value::{Op, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Instruction {
+    Line(usize),
+    Constant(Value),
+    Load(String),
+    Store(String),
+    Assign(String),
+    Unary(Op),
+    Binary(Op),
+    RequireBool,
+    Print,
+    Pop,
+    Jump(usize),
+    JumpIfFalse(usize),
+    ForStart(String, usize),
+    ForNext(usize),
+}
+
+fn patch(code: &mut [Instruction], index: usize, target: usize) {
+    match &mut code[index] {
+        Instruction::Jump(n) | Instruction::JumpIfFalse(n) | Instruction::ForStart(_, n) => *n = target,
+        _ => unreachable!("compiler jump patch invariant"),
+    }
+}
+
+fn emit(e: Expr, code: &mut Vec<Instruction>) {
+    match e {
+        Expr::Literal(v) => code.push(Instruction::Constant(v)),
+        Expr::Name(n) => code.push(Instruction::Load(n)),
+        Expr::Unary(op, e) => { emit(*e, code); code.push(Instruction::Unary(op)); }
+        Expr::Binary(op @ (Op::And | Op::Or), a, b) => {
+            emit(*a, code);
+            let condition = code.len();
+            code.push(Instruction::JumpIfFalse(0));
+            let mut rhs = Some(b);
+            if op == Op::And {
+                emit(*rhs.take().unwrap(), code);
+                code.push(Instruction::RequireBool);
+            } else {
+                code.push(Instruction::Constant(Value::Bool(true)));
+            }
+            let done = code.len();
+            code.push(Instruction::Jump(0));
+            let other = code.len();
+            patch(code, condition, other);
+            if op == Op::And {
+                code.push(Instruction::Constant(Value::Bool(false)));
+            } else {
+                emit(*rhs.take().unwrap(), code);
+                code.push(Instruction::RequireBool);
+            }
+            let end = code.len();
+            patch(code, done, end);
+        }
+        Expr::Binary(op, a, b) => { emit(*a, code); emit(*b, code); code.push(Instruction::Binary(op)); }
+    }
+}
+
+fn statements(stmts: Vec<Statement>, code: &mut Vec<Instruction>, interactive: bool) {
+    for stmt in stmts {
+        let start = code.len();
+        code.push(Instruction::Line(stmt.line));
+        match stmt.kind {
+            Kind::Define(n, e) => { emit(e, code); code.push(Instruction::Store(n)); }
+            Kind::Assign(n, e) => { emit(e, code); code.push(Instruction::Assign(n)); }
+            Kind::Print(e) => { emit(e, code); code.push(Instruction::Print); }
+            Kind::Evaluate(e) => { emit(e, code); code.push(if interactive { Instruction::Print } else { Instruction::Pop }); }
+            Kind::If(cond, yes, no) => {
+                emit(cond, code);
+                let branch = code.len();
+                code.push(Instruction::JumpIfFalse(0));
+                statements(yes, code, false);
+                let done = code.len();
+                code.push(Instruction::Jump(0));
+                let other = code.len();
+                patch(code, branch, other);
+                statements(no, code, false);
+                let end = code.len();
+                patch(code, done, end);
+            }
+            Kind::While(cond, body) => {
+                emit(cond, code);
+                let branch = code.len();
+                code.push(Instruction::JumpIfFalse(0));
+                statements(body, code, false);
+                code.push(Instruction::Jump(start));
+                let end = code.len();
+                patch(code, branch, end);
+            }
+            Kind::For(n, first, last, body) => {
+                emit(first, code);
+                emit(last, code);
+                let init = code.len();
+                code.push(Instruction::ForStart(n, 0));
+                let body_start = code.len();
+                statements(body, code, false);
+                code.push(Instruction::Line(stmt.line));
+                code.push(Instruction::ForNext(body_start));
+                let end = code.len();
+                patch(code, init, end);
+            }
+        }
+    }
+}
+
+pub fn compile_program(source: &str, interactive: bool) -> Result<Vec<Instruction>, Diagnostic> {
+    let mut code = Vec::new();
+    statements(parser::parse(source)?, &mut code, interactive);
+    Ok(code)
+}
+
+pub fn compile(source: &str, interactive: bool) -> Result<Vec<Instruction>, String> {
+    compile_program(source, interactive).map_err(|e| e.to_string())
+}
