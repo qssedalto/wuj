@@ -6,6 +6,8 @@ pub const BUILTINS: &[&str] = &[
     "整数", "浮点数", "布尔值", "正切", "向下取整", "向上取整", "四舍五入",
     "读取文本", "写入文本", "追加文本", "存在", "列出目录", "当前目录", "环境变量", "系统名称", "处理器架构", "时间戳",
     "分割", "连接", "替换", "去除空白", "协方差", "相关系数", "线性回归",
+    "阶乘", "立方根", "集合", "N", "B", "U", "Exp", "E", "Var", "CDF", "PDF", "PMF",
+    "正态分布", "二项分布", "均匀分布", "指数分布", "数学期望", "分位数", "正态分位数", "行列式", "求解线性方程", "逆矩阵",
 ];
 
 fn exactly_one<'a>(name: &str, args: &'a [Value]) -> Result<&'a Value, String> {
@@ -75,6 +77,10 @@ fn moments(args: &[Value], sample: bool, stddev: bool, mean_only: bool) -> Resul
 }
 
 pub(crate) fn call(name: &str, args: &[Value]) -> Option<Result<Value, String>> {
+    if let Some(result) = crate::python_compat::call(name, args) { return Some(result); }
+    if let Some(result) = crate::probability::call(name, args) { return Some(result); }
+    if let Some(result) = crate::science::call(name, args) { return Some(result); }
+    let name = crate::python_compat::alias(name).unwrap_or(name);
     if !BUILTINS.contains(&name) { return None; }
     Some((|| match name {
         "类型" => Ok(Value::Text(match exactly_one(name, args)? {
@@ -84,17 +90,25 @@ pub(crate) fn call(name: &str, args: &[Value]) -> Option<Result<Value, String>> 
             Value::Bool(_) => "布尔值",
             Value::Text(_) => "文本",
             Value::List(_) => "列表", Value::Tuple(_) => "元组", Value::Map(_) => "字典",
+            Value::Set(_) => "集合", Value::Distribution(_) => "概率分布",
         }.into())),
         "文本" => Ok(Value::Text(exactly_one(name, args)?.to_string())),
         "长度" => match exactly_one(name, args)? {
             Value::Text(s) => i64::try_from(s.chars().count()).map(Value::Int).map_err(|_| "文本过长".into()),
-            Value::List(items) | Value::Tuple(items) => i64::try_from(items.len()).map(Value::Int).map_err(|_| "容器过长".into()),
+            Value::List(items) | Value::Tuple(items) | Value::Set(items) => i64::try_from(items.len()).map(Value::Int).map_err(|_| "容器过长".into()),
             Value::Map(items) => i64::try_from(items.len()).map(Value::Int).map_err(|_| "容器过长".into()),
             _ => Err("长度需要文本或容器".into()),
         },
         "绝对值" => match exactly_one(name, args)? {
             Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| "整数溢出".into()),
             v => finite(number(v)?.abs()),
+        },
+        "阶乘" => crate::notation_runtime::unary(crate::Op::Factorial, exactly_one(name, args)?.clone()),
+        "立方根" => crate::notation_runtime::unary(crate::Op::Cbrt, exactly_one(name, args)?.clone()),
+        "集合" => match args {
+            [] => crate::notation_runtime::make_set(Vec::new()),
+            [value] => crate::notation_runtime::make_set(crate::containers::iterable(value.clone())?.to_vec()),
+            _ => Err("集合需要零或一个可遍历值".into()),
         },
         "平方根" => {
             let n = number(exactly_one(name, args)?)?;
@@ -130,7 +144,7 @@ pub(crate) fn call(name: &str, args: &[Value]) -> Option<Result<Value, String>> 
             _ => Err("值需要字典".into()),
         },
         "包含" => match args {
-            [Value::List(items) | Value::Tuple(items), value] => Ok(Value::Bool(items.contains(value))),
+            [Value::List(items) | Value::Tuple(items) | Value::Set(items), value] => Ok(Value::Bool(items.iter().any(|v| crate::notation_runtime::equal(v, value)))),
             [Value::Map(items), Value::Text(key)] => Ok(Value::Bool(items.contains_key(key))),
             [Value::Text(text), Value::Text(part)] => Ok(Value::Bool(text.contains(part))),
             _ => Err("包含需要容器和查找值".into()),

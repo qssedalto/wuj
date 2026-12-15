@@ -27,6 +27,18 @@ impl Expressions<'_> {
         }
         Ok(items)
     }
+    fn sample(&mut self, depth: usize, derivative: bool) -> Result<Expr, String> {
+        let Some(Token::Word(n)) = self.tokens.get(self.pos) else { return Err("数值微积分需要变量".into()); };
+        let n = n.clone();
+        if reserved(&n) { return Err("无效微积分变量".into()); }
+        self.pos += 1;
+        self.expect(&Token::Assign)?;
+        let start = self.parse(0, depth + 1)?;
+        let end = if derivative { Expr::Literal(Value::Null) } else { self.expect(&Token::Comma)?; self.parse(0, depth + 1)? };
+        self.expect(&Token::ListRight)?;
+        let body = self.parse(0, depth + 1)?;
+        Ok(Expr::Sample(n, Box::new(start), Box::new(end), Box::new(body), derivative))
+    }
     fn optional_bound(&mut self, depth: usize) -> Result<Expr, String> {
         if matches!(self.tokens.get(self.pos), Some(Token::Colon | Token::ListRight)) {
             Ok(Expr::Literal(Value::Null))
@@ -38,6 +50,10 @@ impl Expressions<'_> {
         self.pos += 1;
         let mut left = match token {
             Token::Literal(v) => Expr::Literal(v),
+            Token::Word(n) if n == "导数" && self.take(&Token::ListLeft) => {
+                self.sample(depth, true)?
+            }
+            Token::Integral => { self.expect(&Token::ListLeft)?; self.sample(depth, false)? }
             Token::Word(mut n) if !reserved(&n) => {
                 if self.take(&Token::Dot) {
                     let Some(Token::Word(member)) = self.tokens.get(self.pos) else { return Err("模块成员名缺失".into()); };
@@ -51,7 +67,7 @@ impl Expressions<'_> {
                 } else {
                     self.pos += 1;
                     let args = self.sequence(Token::Right, depth)?;
-                    Expr::Call(n, args)
+                    if n == "P" { probability_expr(args)? } else { Expr::Call(n, args) }
                 }
             },
             Token::Operator(op @ (Op::Sub | Op::Add | Op::Not | Op::PyNot)) => {
@@ -86,7 +102,7 @@ impl Expressions<'_> {
                         let mut items = vec![first];
                         items.extend(self.sequence(Token::Right, depth)?);
                         Expr::Tuple(items)
-                    } else { self.expect(&Token::Right)?; first }
+                    } else { self.expect(&Token::Right)?; Expr::Group(Box::new(first)) }
                 }
             }
             Token::ListLeft => Expr::List(self.sequence(Token::ListRight, depth)?),
@@ -163,6 +179,22 @@ impl Expressions<'_> {
         }
         Ok(left)
     }
+}
+
+fn probability_expr(mut args: Vec<Expr>) -> Result<Expr, String> {
+    if args.len() != 1 { return Err("P 需要一个比较事件".into()); }
+    let Expr::Compare(first, rest) = args.pop().unwrap() else { return Err("P 需要 X≤a 或 a<X≤b 形式的事件".into()); };
+    let mut values = vec![*first];
+    for (op, value) in rest {
+        let symbol = match op {
+            Op::Lt => "<", Op::Le => "<=", Op::Gt => ">", Op::Ge => ">=", Op::Eq => "==", Op::Ne => "!=",
+            _ => return Err("P 不支持该比较".into()),
+        };
+        values.push(Expr::Literal(Value::Text(symbol.into())));
+        values.push(value);
+    }
+    if !matches!(values.len(), 3 | 5) { return Err("P 只支持单边或双边事件".into()); }
+    Ok(Expr::Call("$event".into(), values))
 }
 
 fn expression(tokens: &[Token], line: usize) -> Result<Expr, Diagnostic> {
@@ -326,7 +358,8 @@ impl Program {
                     self.end(line)?;
                     Kind::For(n, start, end, body)
                 }
-                [Token::Word(n), Token::Assign | Token::Tilde, rest @ ..] => Kind::Define(name(n, line)?, expression(rest, line)?),
+                [Token::Word(n), Token::Assign, rest @ ..] => Kind::Define(name(n, line)?, expression(rest, line)?),
+                [Token::Word(n), Token::Tilde, rest @ ..] => Kind::Define(name(n, line)?, Expr::Call("$distribution".into(), vec![expression(rest, line)?])),
                 _ => {
                     let mut p = Expressions { tokens: &tokens, pos: 0 };
                     let target = p.parse(0, 0).map_err(|e| error(line, e))?;

@@ -12,6 +12,8 @@ pub enum Instruction {
     SetIndex(String, usize),
     Call(String, usize),
     Return,
+    BuildSet(usize), CompareNext(Op, usize), JumpIfTruth(bool, usize),
+    FoldStart(String, bool, usize), SampleStart(String, bool, usize), MathNext(usize),
     BuildList(usize), BuildTuple(usize), BuildMap(usize), Index, Slice,
     EachStart(String, usize), EachNext(usize), DropLoop,
     Constant(Value),
@@ -32,7 +34,7 @@ pub enum Instruction {
 
 fn patch(code: &mut [Instruction], index: usize, target: usize) {
     match &mut code[index] {
-        Instruction::Jump(n) | Instruction::JumpIfFalse(n) | Instruction::ForStart(_, n) | Instruction::EachStart(_, n) | Instruction::PushHandler(n, _) => *n = target,
+        Instruction::Jump(n) | Instruction::JumpIfFalse(n) | Instruction::ForStart(_, n) | Instruction::EachStart(_, n) | Instruction::PushHandler(n, _) | Instruction::CompareNext(_, n) | Instruction::JumpIfTruth(_, n) | Instruction::FoldStart(_, _, n) | Instruction::SampleStart(_, _, n) => *n = target,
         _ => unreachable!("compiler jump patch invariant"),
     }
 }
@@ -41,6 +43,34 @@ fn emit(e: Expr, code: &mut Vec<Instruction>) {
     match e {
         Expr::Literal(v) => code.push(Instruction::Constant(v)),
         Expr::Name(n) => code.push(Instruction::Load(n)),
+        Expr::Group(inner) => emit(*inner, code),
+        Expr::Set(items) => { let count = items.len(); for item in items { emit(item, code); } code.push(Instruction::BuildSet(count)); }
+        Expr::Compare(first, rest) => {
+            emit(*first, code);
+            let count = rest.len();
+            let mut branches = Vec::new();
+            for (i, (op, right)) in rest.into_iter().enumerate() {
+                emit(right, code);
+                if i + 1 == count { code.push(Instruction::Binary(op)); }
+                else { branches.push(code.len()); code.push(Instruction::CompareNext(op, 0)); }
+            }
+            let end = code.len();
+            for at in branches { patch(code, at, end); }
+        }
+        Expr::Fold(name, start, end, body, product) => {
+            emit(*start, code); emit(*end, code);
+            let init = code.len(); code.push(Instruction::FoldStart(name, product, 0));
+            let body_start = code.len(); emit(*body, code);
+            code.push(Instruction::MathNext(body_start));
+            let end = code.len(); patch(code, init, end);
+        }
+        Expr::Sample(name, start, end, body, derivative) => {
+            emit(*start, code); emit(*end, code);
+            let init = code.len(); code.push(Instruction::SampleStart(name, derivative, 0));
+            let body_start = code.len(); emit(*body, code);
+            code.push(Instruction::MathNext(body_start));
+            let end = code.len(); patch(code, init, end);
+        }
         Expr::List(items) => { let count = items.len(); for item in items { emit(item, code); } code.push(Instruction::BuildList(count)); }
         Expr::Tuple(items) => { let count = items.len(); for item in items { emit(item, code); } code.push(Instruction::BuildTuple(count)); }
         Expr::Map(items) => { let count = items.len(); for (key, value) in items { emit(key, code); emit(value, code); } code.push(Instruction::BuildMap(count)); }
@@ -52,6 +82,14 @@ fn emit(e: Expr, code: &mut Vec<Instruction>) {
             code.push(Instruction::Call(n, count));
         }
         Expr::Unary(op, e) => { emit(*e, code); code.push(Instruction::Unary(op)); }
+        Expr::Binary(op @ (Op::PyAnd | Op::PyOr), a, b) => {
+            emit(*a, code);
+            let jump = code.len();
+            code.push(Instruction::JumpIfTruth(op == Op::PyOr, 0));
+            code.push(Instruction::Pop);
+            emit(*b, code);
+            let end = code.len(); patch(code, jump, end);
+        }
         Expr::Binary(op @ (Op::And | Op::Or), a, b) => {
             emit(*a, code);
             let condition = code.len();

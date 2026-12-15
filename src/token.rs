@@ -3,7 +3,7 @@ use crate::value::{Op, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token {
-    Word(String), Literal(Value), Operator(Op), Left, Right, ListLeft, ListRight, MapLeft, MapRight, Colon, Assign, Comma, Separator, Dot, Bang, Bar, SupPower(i64), Root(u8), Fold(bool), Tilde,
+    Word(String), Literal(Value), Operator(Op), Left, Right, ListLeft, ListRight, MapLeft, MapRight, Colon, Assign, Comma, Separator, Dot, Bang, Bar, SupPower(i64), Root(u8), Fold(bool), Integral, Tilde,
 }
 
 pub(crate) fn reserved(s: &str) -> bool {

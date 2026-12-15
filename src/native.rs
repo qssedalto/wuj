@@ -35,7 +35,8 @@ fn truth(value: &Value) -> bool {
     match value {
         Value::Null => false, Value::Bool(b) => *b, Value::Int(n) => *n != 0,
         Value::Float(n) => *n != 0.0, Value::Text(s) => !s.is_empty(),
-        Value::List(v) | Value::Tuple(v) => !v.is_empty(), Value::Map(v) => !v.is_empty(),
+        Value::List(v) | Value::Tuple(v) | Value::Set(v) => !v.is_empty(), Value::Map(v) => !v.is_empty(),
+        Value::Distribution(_) => true,
     }
 }
 fn vector(value: &Value) -> Result<Vec<f64>, String> {

@@ -77,7 +77,7 @@ pub(crate) fn slice(value: Value, start: Value, end: Value, step: Value) -> Resu
 
 pub(crate) fn iterable(value: Value) -> Result<std::sync::Arc<[Value]>, String> {
     match value {
-        Value::List(items) | Value::Tuple(items) => Ok(items),
+        Value::List(items) | Value::Tuple(items) | Value::Set(items) => Ok(items),
         Value::Text(s) => Ok(s.chars().map(|c| Value::Text(c.to_string())).collect::<Vec<_>>().into()),
         Value::Map(items) => Ok(items.keys().cloned().map(Value::Text).collect::<Vec<_>>().into()),
         _ => Err("该类型不可遍历".into()),

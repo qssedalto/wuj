@@ -6,6 +6,8 @@ pub(crate) enum Expr {
     Literal(Value),
     Name(String),
     Compare(Box<Expr>, Vec<(Op, Expr)>),
+    Group(Box<Expr>),
+    Sample(String, Box<Expr>, Box<Expr>, Box<Expr>, bool),
     Set(Vec<Expr>),
     Fold(String, Box<Expr>, Box<Expr>, Box<Expr>, bool),
     List(Vec<Expr>),

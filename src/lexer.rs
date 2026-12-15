@@ -111,6 +111,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             '~' | '∼' => Token::Tilde,
             'Σ' | '∑' => Token::Fold(false),
             'Π' | '∏' => Token::Fold(true),
+            '∫' => Token::Integral,
             c if superscript(c).is_some() || c == '⁻' || c == '⁺' => {
                 let mut exponent = String::new();
                 exponent.push(match c { '⁻' => '-', '⁺' => '+', _ => superscript(c).unwrap() });
