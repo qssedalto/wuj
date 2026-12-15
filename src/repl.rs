@@ -1,6 +1,6 @@
 //! Terminal presentation and input lifecycle, separate from the Wuj VM.
 use std::io::{self, BufRead, Write};
-use wuj::{compile_program, Vm};
+use wuj::Interpreter;
 
 const PRIMARY: &str = ">>> ";
 const SECONDARY: &str = "... ";
@@ -12,7 +12,7 @@ fn exit_command(line: &str) -> bool {
 }
 
 pub(crate) fn run(
-    vm: &mut Vm,
+    vm: &mut Interpreter,
     input: &mut impl BufRead,
     output: &mut impl Write,
     errors: &mut impl Write,
@@ -31,7 +31,7 @@ pub(crate) fn run(
                 if pasting {
                     writeln!(errors, "粘贴未完成")?;
                 } else if !buffer.is_empty() {
-                    if let Err(e) = compile_program(&buffer, true) {
+                    if let Err(e) = Interpreter::compile(&buffer, true) {
                         writeln!(errors, "{e}")?;
                     }
                 }
@@ -62,11 +62,11 @@ pub(crate) fn run(
         }
         buffer.push_str(rest);
         if pasting { continue; }
-        match compile_program(&buffer, true) {
+        match Interpreter::compile(&buffer, true) {
             Err(e) if e.incomplete => continue,
             Err(e) => writeln!(errors, "{e}")?,
             Ok(code) => {
-                if let Err(e) = vm.run_with_output(&code, |text| {
+                if let Err(e) = vm.run_compiled_with_output(&code, |text| {
                     writeln!(output, "{text}").and_then(|()| output.flush()).map_err(|e| e.to_string())
                 }) {
                     writeln!(errors, "{e}")?;
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn prompts_and_recovery() {
-        let mut vm = Vm::default();
+        let mut vm = Interpreter::default();
         let mut input = Cursor::new("定义 甲 为 1\n如果 真：\n甲 = 2\n结束\n1 / 0\n甲\nexit()\n");
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn eof_does_not_print_farewell() {
-        let mut vm = Vm::default();
+        let mut vm = Interpreter::default();
         let mut out = Vec::new();
         let mut err = Vec::new();
         run(&mut vm, &mut Cursor::new(""), &mut out, &mut err).unwrap();

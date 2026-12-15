@@ -2,7 +2,7 @@ mod repl;
 
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
-use wuj::{compile_program, Vm};
+use wuj::Interpreter;
 
 const HELP: &str = "用法：wuj [-q] [-i] [文件 | - | -c 代码]\n       wuj run 文件 | dis 文件 | check 文件\n       wuj -V | --version | -h | --help";
 
@@ -20,10 +20,10 @@ fn version() -> String {
     format!("Wuj {}", env!("CARGO_PKG_VERSION"))
 }
 
-fn execute(vm: &mut Vm, source: &str, filename: &str) -> Result<(), String> {
-    let code = compile_program(source, false).map_err(|e| format!("{filename}: {e}"))?;
+fn execute(vm: &mut Interpreter, source: &str, filename: &str) -> Result<(), String> {
+    let code = Interpreter::compile(source, false).map_err(|e| format!("{filename}: {e}"))?;
     let mut out = io::stdout().lock();
-    vm.run_with_output(&code, |text| {
+    vm.run_compiled_with_output(&code, |text| {
         writeln!(out, "{text}").and_then(|()| out.flush()).map_err(|e| e.to_string())
     })
     .map_err(|e| format!("{filename}: {e}"))
@@ -39,7 +39,7 @@ fn read_file(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
 }
 
-fn console(vm: &mut Vm, banner: bool) -> Result<(), String> {
+fn console(vm: &mut Interpreter, banner: bool) -> Result<(), String> {
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut output = io::stdout().lock();
@@ -61,7 +61,7 @@ fn console(vm: &mut Vm, banner: bool) -> Result<(), String> {
 
 fn entry() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut vm = Vm::default();
+    let mut vm = Interpreter::default();
     let mut quiet = false;
     let mut inspect = false;
     let mut rest = args.as_slice();
@@ -84,7 +84,7 @@ fn entry() -> Result<(), String> {
         [cmd, path] if cmd == "run" => execute(&mut vm, &read_file(path)?, path),
         [cmd, path] if matches!(cmd.as_str(), "dis" | "check") => {
             let source = read_file(path)?;
-            let code = compile_program(&source, false).map_err(|e| format!("{path}: {e}"))?;
+            let code = Interpreter::compile(&source, false).map_err(|e| format!("{path}: {e}"))?;
             if cmd == "dis" {
                 for (pc, instruction) in code.iter().enumerate() {
                     println!("{pc:04}  {instruction:?}");
