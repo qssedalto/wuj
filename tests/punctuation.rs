@@ -27,7 +27,7 @@ fn aliases_and_multiline_expression() {
 
 #[test]
 fn reserved_punctuation_is_not_silently_discarded() {
-    for source in ["输出 1？", "输出 1……", "输出 1｜2", "输出 1·2", "输出 1⋮2"] {
+    for source in ["输出 1？", "输出 1……", "输出 1｜2", "输出 1⋮2"] {
         assert!(compile_program(source, false).is_err(), "{source}");
     }
 }

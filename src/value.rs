@@ -146,6 +146,17 @@ pub(crate) fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     if matches!(op, Op::In | Op::NotIn | Op::Union | Op::Intersect | Op::Difference | Op::Subset | Op::ProperSubset | Op::Superset | Op::ProperSuperset) || matches!((&a, &b), (Value::Set(_), Value::Set(_))) {
         return crate::notation_runtime::sets(op, a, b);
     }
+    if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge) {
+        let order = match (&a,&b) {
+            (Value::Int(a), Value::Float(b)) => Some(crate::notation_runtime::cmp_int_float(*a,*b)),
+            (Value::Float(a), Value::Int(b)) => Some(crate::notation_runtime::cmp_int_float(*b,*a).reverse()),
+            (Value::Text(a), Value::Text(b)) => Some(a.cmp(b)),
+            _ => None,
+        };
+        if let Some(order) = order {
+            return Ok(Value::Bool(match op { Op::Lt => order.is_lt(), Op::Le => order.is_le(), Op::Gt => order.is_gt(), _ => order.is_ge() }));
+        }
+    }
     match (a, b) {
         (Value::Null, Value::Null) if matches!(op, Op::Eq | Op::Ne) => Ok(Value::Bool(op == Op::Eq)),
         (Value::Null, _) | (_, Value::Null) if matches!(op, Op::Eq | Op::Ne) => Ok(Value::Bool(op == Op::Ne)),

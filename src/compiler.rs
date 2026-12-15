@@ -44,6 +44,15 @@ fn emit(e: Expr, code: &mut Vec<Instruction>) {
         Expr::Literal(v) => code.push(Instruction::Constant(v)),
         Expr::Name(n) => code.push(Instruction::Load(n)),
         Expr::Group(inner) => emit(*inner, code),
+        Expr::Conditional(cond, yes, no) => {
+            emit(*cond, code);
+            let branch = code.len(); code.push(Instruction::JumpIfTruth(false, 0));
+            code.push(Instruction::Pop); emit(*yes, code);
+            let done = code.len(); code.push(Instruction::Jump(0));
+            let other = code.len(); patch(code, branch, other);
+            code.push(Instruction::Pop); emit(*no, code);
+            let end = code.len(); patch(code, done, end);
+        }
         Expr::Set(items) => { let count = items.len(); for item in items { emit(item, code); } code.push(Instruction::BuildSet(count)); }
         Expr::Compare(first, rest) => {
             emit(*first, code);

@@ -177,6 +177,14 @@ impl Expressions<'_> {
                 }
             } else { left = Expr::Binary(op, Box::new(left), Box::new(right)); }
         }
+        if min == 0 && word(self.tokens.get(self.pos), "if") {
+            self.pos += 1;
+            let cond = self.parse(1, depth + 1)?;
+            if !word(self.tokens.get(self.pos), "else") { return Err("条件表达式缺少 else".into()); }
+            self.pos += 1;
+            let other = self.parse(0, depth + 1)?;
+            left = Expr::Conditional(Box::new(cond), Box::new(left), Box::new(other));
+        }
         Ok(left)
     }
 }

@@ -31,6 +31,17 @@ pub(crate) fn unary(op: Op, v: Value) -> Result<Value, String> {
     }
 }
 
+pub(crate) fn cmp_int_float(a: i64, b: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if b >= -(i64::MIN as f64) { return Ordering::Less; }
+    if b < i64::MIN as f64 { return Ordering::Greater; }
+    match a.cmp(&(b.trunc() as i64)) {
+        Ordering::Equal if b.fract() > 0.0 => Ordering::Less,
+        Ordering::Equal if b.fract() < 0.0 => Ordering::Greater,
+        order => order,
+    }
+}
+
 pub(crate) fn equal(a: &Value, b: &Value) -> bool {
     match (a,b) {
         (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) =>

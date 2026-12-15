@@ -33,17 +33,19 @@ fn normal_cdf(z:f64)->f64 {
 }
 fn binomial_mass(n:u32,p:f64,k:u32)->f64 {
     if k>n {return 0.0;}
-    if p==0.0 {return f64::from(k==0);}
-    if p==1.0 {return f64::from(k==n);}
+    if p==0.0 {return if k==0 {1.0} else {0.0};}
+    if p==1.0 {return if k==n {1.0} else {0.0};}
     let small=k.min(n-k);
     let mut log_choose=0.0;
     for j in 1..=small { log_choose += (f64::from(n-small+j)/f64::from(j)).ln(); }
     (log_choose+f64::from(k)*p.ln()+f64::from(n-k)*(-p).ln_1p()).exp()
 }
 fn binomial_cdf(n:u32,p:f64,k:f64)->f64 {
-    if k<0.0{return 0.0;} if k>=f64::from(n){return 1.0;}
+    if k<0.0{return 0.0;}
+    if k>=f64::from(n){return 1.0;}
     let k=k.floor() as u32;
-    if p==0.0{return 1.0;} if p==1.0{return 0.0;}
+    if p==0.0{return 1.0;}
+    if p==1.0{return 0.0;}
     // Sum starting at the boundary nearest the mode, moving toward its tail.
     // The first mass is computed in log space, avoiding underflow from p(0).
     if f64::from(k)<(f64::from(n)+1.0)*p {
@@ -87,7 +89,8 @@ impl Distribution {
         _=>1.0-self.cdf(x,include),
     }}
     fn mass(&self,x:f64)->f64 {match *self {
-        Self::Binomial{n,p} if x>=0.0 && x<=f64::from(n) && x.fract()==0.0 => binomial_mass(n,p,x as u32),
+        Self::Binomial{n,p}
+    if x>=0.0 && x<=f64::from(n) && x.fract()==0.0 => binomial_mass(n,p,x as u32),
         _=>0.0,
     }}
     fn pdf(&self,x:f64)->Result<Value,String> {
