@@ -52,10 +52,10 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
                         n.push(chars.next().unwrap());
                     }
                 }
-                if matches!(chars.peek(), Some('e' | 'E')) {
+                if matches!(chars.peek(), Some(&('e' | 'E'))) {
                     float = true;
                     n.push(chars.next().unwrap());
-                    if matches!(chars.peek(), Some('+' | '-')) {
+                    if matches!(chars.peek(), Some(&('+' | '-'))) {
                         n.push(chars.next().unwrap());
                     }
                     if !chars.peek().is_some_and(|x| x.is_ascii_digit()) {

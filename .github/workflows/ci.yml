@@ -1,0 +1,37 @@
+name: Interpreter CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Tests
+        run: cargo +stable test --all-targets
+      - name: Clippy
+        run: cargo +stable clippy --all-targets -- -D warnings
+      - name: Release build
+        run: cargo +stable build --release
+      - name: Interpreter smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./target/release/tianshu --version
+          ./target/release/tianshu check examples/控制流.tsu
+          output=$(./target/release/tianshu run examples/控制流.tsu)
+          printf '%s\n' "$output"
+          test "$(printf '%s\n' "$output" | head -n 1)" = 5050

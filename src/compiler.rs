@@ -35,25 +35,27 @@ fn emit(e: Expr, code: &mut Vec<Instruction>) {
             emit(*a, code);
             let condition = code.len();
             code.push(Instruction::JumpIfFalse(0));
-            let mut rhs = Some(b);
             if op == Op::And {
-                emit(*rhs.take().unwrap(), code);
+                emit(*b, code);
                 code.push(Instruction::RequireBool);
+                let done = code.len();
+                code.push(Instruction::Jump(0));
+                let other = code.len();
+                patch(code, condition, other);
+                code.push(Instruction::Constant(Value::Bool(false)));
+                let end = code.len();
+                patch(code, done, end);
             } else {
                 code.push(Instruction::Constant(Value::Bool(true)));
-            }
-            let done = code.len();
-            code.push(Instruction::Jump(0));
-            let other = code.len();
-            patch(code, condition, other);
-            if op == Op::And {
-                code.push(Instruction::Constant(Value::Bool(false)));
-            } else {
-                emit(*rhs.take().unwrap(), code);
+                let done = code.len();
+                code.push(Instruction::Jump(0));
+                let other = code.len();
+                patch(code, condition, other);
+                emit(*b, code);
                 code.push(Instruction::RequireBool);
+                let end = code.len();
+                patch(code, done, end);
             }
-            let end = code.len();
-            patch(code, done, end);
         }
         Expr::Binary(op, a, b) => { emit(*a, code); emit(*b, code); code.push(Instruction::Binary(op)); }
     }
