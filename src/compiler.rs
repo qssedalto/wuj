@@ -4,6 +4,9 @@ use crate::value::{Op, Value};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Instruction {
     Line(usize),
+    Function(String, Vec<String>, Vec<Instruction>),
+    Call(String, usize),
+    Return,
     Constant(Value),
     Load(String),
     Store(String),
@@ -30,6 +33,11 @@ fn emit(e: Expr, code: &mut Vec<Instruction>) {
     match e {
         Expr::Literal(v) => code.push(Instruction::Constant(v)),
         Expr::Name(n) => code.push(Instruction::Load(n)),
+        Expr::Call(n, args) => {
+            let count = args.len();
+            for arg in args { emit(arg, code); }
+            code.push(Instruction::Call(n, count));
+        }
         Expr::Unary(op, e) => { emit(*e, code); code.push(Instruction::Unary(op)); }
         Expr::Binary(op @ (Op::And | Op::Or), a, b) => {
             emit(*a, code);
@@ -66,6 +74,14 @@ fn statements(stmts: Vec<Statement>, code: &mut Vec<Instruction>, interactive: b
         let start = code.len();
         code.push(Instruction::Line(stmt.line));
         match stmt.kind {
+            Kind::Function(n, params, body) => {
+                let mut function = Vec::new();
+                statements(body, &mut function, false);
+                function.push(Instruction::Constant(Value::Null));
+                function.push(Instruction::Return);
+                code.push(Instruction::Function(n, params, function));
+            }
+            Kind::Return(e) => { emit(e, code); code.push(Instruction::Return); }
             Kind::Define(n, e) => { emit(e, code); code.push(Instruction::Store(n)); }
             Kind::Assign(n, e) => { emit(e, code); code.push(Instruction::Assign(n)); }
             Kind::Print(e) => { emit(e, code); code.push(Instruction::Print); }

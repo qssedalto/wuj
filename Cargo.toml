@@ -1,6 +1,8 @@
 [package]
-name = "tianshu"
-version = "0.3.0"
+name = "wuj"
+version = "0.4.0"
 edition = "2021"
+description = "Wuj - Chinese-native programming language and bytecode interpreter"
+repository = "https://github.com/qssedalto/wuj"
 
 [dependencies]

@@ -24,6 +24,7 @@ fn error(line: usize, message: impl Into<String>) -> Diagnostic {
 pub(crate) enum Expr {
     Literal(Value),
     Name(String),
+    Call(String, Vec<Expr>),
     Unary(Op, Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
 }
@@ -36,6 +37,8 @@ pub(crate) struct Statement {
 
 #[derive(Debug)]
 pub(crate) enum Kind {
+    Function(String, Vec<String>, Vec<Statement>),
+    Return(Expr),
     Define(String, Expr),
     Assign(String, Expr),
     Print(Expr),
@@ -56,7 +59,26 @@ impl Expressions<'_> {
         self.pos += 1;
         let mut left = match token {
             Token::Literal(v) => Expr::Literal(v),
-            Token::Word(n) if !reserved(&n) => Expr::Name(n),
+            Token::Word(n) if !reserved(&n) => {
+                if self.tokens.get(self.pos) != Some(&Token::Left) {
+                    Expr::Name(n)
+                } else {
+                    self.pos += 1;
+                    let mut args = Vec::new();
+                    if self.tokens.get(self.pos) != Some(&Token::Right) {
+                        loop {
+                            args.push(self.parse(0, depth + 1)?);
+                            if self.tokens.get(self.pos) != Some(&Token::Comma) { break; }
+                            self.pos += 1;
+                        }
+                    }
+                    if self.tokens.get(self.pos) != Some(&Token::Right) {
+                        return Err("函数调用缺少右括号".into());
+                    }
+                    self.pos += 1;
+                    Expr::Call(n, args)
+                }
+            },
             Token::Operator(op @ (Op::Sub | Op::Not)) => {
                 Expr::Unary(op, Box::new(self.parse(7, depth + 1)?))
             }
@@ -108,20 +130,54 @@ struct Program {
 }
 
 impl Program {
-    fn block(&mut self, depth: usize) -> Result<Vec<Statement>, Diagnostic> {
+    fn block(&mut self, depth: usize, in_function: bool) -> Result<Vec<Statement>, Diagnostic> {
         let mut statements = Vec::new();
         while let Some((line, tokens)) = self.lines.get(self.pos).cloned() {
             if word(tokens.first(), "结束") || word(tokens.first(), "否则") { break; }
             if depth > 64 { return Err(error(line, "语句块嵌套过深")); }
             self.pos += 1;
             let kind = match tokens.as_slice() {
+                [Token::Word(k), ..] if k == "函数" => {
+                    if depth != 0 { return Err(error(line, "函数只能在程序顶层定义")); }
+                    let h = header(&tokens, line)?;
+                    let [Token::Word(n), Token::Left, rest @ ..] = h else {
+                        return Err(error(line, "函数语法：函数 名称（参数）："));
+                    };
+                    let n = name(n, line)?;
+                    if rest.last() != Some(&Token::Right) {
+                        return Err(error(line, "函数参数缺少右括号"));
+                    }
+                    let mut params = Vec::new();
+                    let mut p = &rest[..rest.len()-1];
+                    while !p.is_empty() {
+                        let [Token::Word(param), tail @ ..] = p else {
+                            return Err(error(line, "无效的函数参数"));
+                        };
+                        let param = name(param, line)?;
+                        if params.contains(&param) { return Err(error(line, "函数参数重复")); }
+                        params.push(param);
+                        if tail.is_empty() { break; }
+                        if tail.first() != Some(&Token::Comma) || tail.len() == 1 {
+                            return Err(error(line, "函数参数之间需要逗号"));
+                        }
+                        p = &tail[1..];
+                    }
+                    let body = self.block(depth + 1, true)?;
+                    self.end(line)?;
+                    Kind::Function(n, params, body)
+                }
+                [Token::Word(k), rest @ ..] if k == "返回" => {
+                    if !in_function { return Err(error(line, "返回只能在函数内部使用")); }
+                    let value = if rest.is_empty() { Expr::Literal(Value::Null) } else { expression(rest, line)? };
+                    Kind::Return(value)
+                }
                 [Token::Word(k), Token::Word(n), Token::Word(link), rest @ ..] if k == "定义" && link == "为" => {
                     Kind::Define(name(n, line)?, expression(rest, line)?)
                 }
                 [Token::Word(k), rest @ ..] if k == "输出" => Kind::Print(expression(rest, line)?),
                 [Token::Word(k), ..] if k == "如果" => {
                     let cond = expression(header(&tokens, line)?, line)?;
-                    let yes = self.block(depth + 1)?;
+                    let yes = self.block(depth + 1, in_function)?;
                     let mut no = Vec::new();
                     if let Some((other_line, other)) = self.lines.get(self.pos) {
                         if word(other.first(), "否则") {
@@ -129,7 +185,7 @@ impl Program {
                                 return Err(error(*other_line, "否则语句应写为：否则："));
                             }
                             self.pos += 1;
-                            no = self.block(depth + 1)?;
+                            no = self.block(depth + 1, in_function)?;
                         }
                     }
                     self.end(line)?;
@@ -137,7 +193,7 @@ impl Program {
                 }
                 [Token::Word(k), ..] if k == "当" => {
                     let cond = expression(header(&tokens, line)?, line)?;
-                    let body = self.block(depth + 1)?;
+                    let body = self.block(depth + 1, in_function)?;
                     self.end(line)?;
                     Kind::While(cond, body)
                 }
@@ -151,7 +207,7 @@ impl Program {
                     let start = expression(&rest[..split], line)?;
                     let end = expression(&rest[split+1..], line)?;
                     let n = name(n, line)?;
-                    let body = self.block(depth + 1)?;
+                    let body = self.block(depth + 1, in_function)?;
                     self.end(line)?;
                     Kind::For(n, start, end, body)
                 }
@@ -181,7 +237,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<Statement>, Diagnostic> {
         if !tokens.is_empty() { lines.push((i + 1, tokens)); }
     }
     let mut p = Program { lines, pos: 0 };
-    let result = p.block(0)?;
+    let result = p.block(0, false)?;
     if let Some((line, _)) = p.lines.get(p.pos) {
         return Err(error(*line, "没有匹配的如果或循环语句块"));
     }

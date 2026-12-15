@@ -2,11 +2,11 @@ use crate::value::{Op, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token {
-    Word(String), Literal(Value), Operator(Op), Left, Right, Colon, Assign,
+    Word(String), Literal(Value), Operator(Op), Left, Right, Colon, Assign, Comma,
 }
 
 pub(crate) fn reserved(s: &str) -> bool {
-    matches!(s, "定义" | "为" | "输出" | "如果" | "否则" | "结束" | "当" | "对于" | "从" | "到" | "真" | "假" | "且" | "或" | "非" | "退出")
+    matches!(s, "定义" | "为" | "输出" | "如果" | "否则" | "结束" | "当" | "对于" | "从" | "到" | "真" | "假" | "且" | "或" | "非" | "退出" | "函数" | "返回" | "空")
 }
 
 pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
@@ -93,12 +93,14 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             '(' | '（' => Token::Left,
             ')' | '）' => Token::Right,
             ':' | '：' => Token::Colon,
+            ',' | '，' => Token::Comma,
             c if c.is_alphabetic() || c == '_' => {
                 let mut word = c.to_string();
                 while chars.peek().is_some_and(|x| x.is_alphanumeric() || *x == '_') {
                     word.push(chars.next().unwrap());
                 }
                 match word.as_str() {
+                    "空" => Token::Literal(Value::Null),
                     "真" => Token::Literal(Value::Bool(true)),
                     "假" => Token::Literal(Value::Bool(false)),
                     "且" => Token::Operator(Op::And),

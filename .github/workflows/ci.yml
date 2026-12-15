@@ -30,8 +30,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./target/release/tianshu --version
-          ./target/release/tianshu check examples/控制流.tsu
-          output=$(./target/release/tianshu run examples/控制流.tsu)
+          ./target/release/wuj --version
+          ./target/release/wuj check examples/控制流.wuj
+          output=$(./target/release/wuj run examples/控制流.wuj)
           printf '%s\n' "$output"
           test "$(printf '%s\n' "$output" | head -n 1)" = 5050
+          functions=$(./target/release/wuj run examples/函数.wuj)
+          printf '%s\n' "$functions"
+          test "$(printf '%s\n' "$functions" | head -n 1)" = 3628800

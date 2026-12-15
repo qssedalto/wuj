@@ -1,4 +1,4 @@
-use tianshu::{compile_program, Vm};
+use wuj::{compile_program, Vm};
 
 fn run(source: &str) -> Vec<String> {
     Vm::default().line(source, false).unwrap()
@@ -65,4 +65,37 @@ fn whole_program_compiles_before_execution() {
     let mut vm = Vm::default();
     assert!(vm.line("定义 甲 为 1\n如果 真：", false).is_err());
     assert!(vm.line("甲", true).is_err());
+}
+
+#[test]
+fn recursive_factorial() {
+    assert_eq!(run("函数 阶乘（数）：\n如果 数 ≤ 1：\n返回 1\n结束\n返回 数 × 阶乘（数 - 1）\n结束\n输出 阶乘（10）"), ["3628800"]);
+}
+#[test]
+fn function_local_bindings_and_global_reads() {
+    assert_eq!(run("定义 甲 为 10\n函数 求和（乙，丙）：\n定义 局部 为 甲 + 乙\n局部 = 局部 + 丙\n返回 局部\n结束\n输出 求和（2，3）\n输出 甲"), ["15", "10"]);
+    let mut vm = Vm::default();
+    assert!(vm.line("定义 甲 为 1\n函数 修改（）：\n甲 = 2\n结束\n修改（）", false).is_err());
+    assert_eq!(vm.line("甲", true).unwrap(), ["1"]);
+}
+#[test]
+fn function_repl_and_null_returns() {
+    let mut vm = Vm::default();
+    vm.line("函数 空函数（）：\n结束", true).unwrap();
+    assert_eq!(vm.line("空函数（）", true).unwrap(), ["空"]);
+    assert_eq!(vm.line("空函数（） == 空", true).unwrap(), ["真"]);
+}
+#[test]
+fn function_return_inside_range_and_nested_calls() {
+    assert_eq!(run("函数 首个（）：\n对于 数 从 1 到 3：\n返回 数\n结束\n结束\n函数 加（甲，乙）：\n返回 甲 + 乙\n结束\n输出 加（首个（），加（2，3））"), ["6"]);
+}
+#[test]
+fn function_validation_and_stack_limit() {
+    for s in ["返回 1", "函数 重复（甲，甲）：\n结束", "函数 错误（甲，）：\n结束", "如果 真：\n函数 内部（）：\n结束\n结束", "函数 自己（）：\n返回 自己（）\n结束\n输出 自己（）", "函数 一参（甲）：\n返回 甲\n结束\n输出 一参（）", "输出 不存在（）"] {
+        assert!(Vm::default().line(s, false).is_err(), "{s}");
+    }
+}
+#[test]
+fn mutual_recursion_and_short_circuit() {
+    assert_eq!(run("函数 偶数（数）：\n如果 数 == 0：\n返回 真\n结束\n返回 奇数（数 - 1）\n结束\n函数 奇数（数）：\n如果 数 == 0：\n返回 假\n结束\n返回 偶数（数 - 1）\n结束\n输出 偶数（10）\n输出 假 且 不存在（）"), ["真", "假"]);
 }

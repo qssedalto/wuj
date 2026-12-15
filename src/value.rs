@@ -2,6 +2,7 @@ use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    Null,
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -11,6 +12,7 @@ pub enum Value {
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Null => f.write_str("空"),
             Self::Int(n) => write!(f, "{n}"),
             Self::Float(n) => write!(f, "{n:?}"),
             Self::Bool(b) => f.write_str(if *b { "真" } else { "假" }),
@@ -81,6 +83,8 @@ fn float_binary(op: Op, a: f64, b: f64) -> Result<Value, String> {
 // Mixed integer/float operations use IEEE 754 binary64 conversion.
 pub(crate) fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
     match (a, b) {
+        (Value::Null, Value::Null) if matches!(op, Op::Eq | Op::Ne) => Ok(Value::Bool(op == Op::Eq)),
+        (Value::Null, _) | (_, Value::Null) if matches!(op, Op::Eq | Op::Ne) => Ok(Value::Bool(op == Op::Ne)),
         (Value::Int(a), Value::Int(b)) => {
             if matches!(op, Op::Div | Op::Rem) && b == 0 {
                 return Err("除数不能为零".into());
