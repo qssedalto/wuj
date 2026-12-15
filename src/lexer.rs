@@ -1,8 +1,9 @@
 use crate::value::{Op, Value};
+use crate::punctuation::{normalize, quote_end};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token {
-    Word(String), Literal(Value), Operator(Op), Left, Right, Colon, Assign, Comma,
+    Word(String), Literal(Value), Operator(Op), Left, Right, Colon, Assign, Comma, Separator,
 }
 
 pub(crate) fn reserved(s: &str) -> bool {
@@ -10,24 +11,25 @@ pub(crate) fn reserved(s: &str) -> bool {
 }
 
 pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
-    let mut chars = s.chars().peekable();
+    let normalized = normalize(s);
+    let mut chars = normalized.chars().peekable();
     let mut tokens = Vec::new();
     while let Some(c) = chars.next() {
         let token = match c {
             c if c.is_whitespace() => continue,
             '#' => break,
-            '"' | '“' => {
-                let end = if c == '"' { '"' } else { '”' };
+            c if quote_end(c).is_some() => {
+                let end = quote_end(c).unwrap();
                 let mut text = String::new();
                 loop {
                     match chars.next() {
-                        Some(x) if x == end => break,
+                        Some(x) if x == end || (end == '〞' && x == '〟') => break,
                         Some('\\') => match chars.next() {
                             Some('n') => text.push('\n'),
                             Some('r') => text.push('\r'),
                             Some('t') => text.push('\t'),
                             Some('\\') => text.push('\\'),
-                            Some(x) if x == end => text.push(x),
+                            Some(x) if x == end || (end == '〞' && x == '〟') => text.push(x),
                             _ => return Err("未知或不完整的文本转义".into()),
                         },
                         Some(x) => text.push(x),
@@ -94,6 +96,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             ')' | '）' => Token::Right,
             ':' | '：' => Token::Colon,
             ',' | '，' => Token::Comma,
+            ';' => Token::Separator,
             c if c.is_alphabetic() || c == '_' => {
                 let mut word = c.to_string();
                 while chars.peek().is_some_and(|x| x.is_alphanumeric() || *x == '_') {
@@ -109,10 +112,9 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
                     _ => Token::Word(word),
                 }
             }
-            _ => return Err(format!("未知字符：{c}")),
+            _ => return Err(format!("不支持的语法符号：{c}（U+{:04X}）", c as u32)),
         };
         tokens.push(token);
-        if tokens.len() > 512 { return Err("语句过长（最多512个词法单元）".into()); }
     }
     Ok(tokens)
 }

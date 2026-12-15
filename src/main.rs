@@ -48,7 +48,15 @@ fn console(vm: &mut Vm, banner: bool) -> Result<(), String> {
         writeln!(errors, "甲 & 戊 {}", version()).map_err(|e| e.to_string())?;
         errors.flush().map_err(|e| e.to_string())?;
     }
-    repl::run(vm, &mut input, &mut output, &mut errors).map_err(|e| e.to_string())
+    let bracketed = stdin.is_terminal() && io::stdout().is_terminal();
+    if bracketed {
+        write!(output, "\x1b[?2004h").and_then(|()| output.flush()).map_err(|e| e.to_string())?;
+    }
+    let result = repl::run(vm, &mut input, &mut output, &mut errors);
+    if bracketed {
+        write!(output, "\x1b[?2004l").and_then(|()| output.flush()).map_err(|e| e.to_string())?;
+    }
+    result.map_err(|e| e.to_string())
 }
 
 fn entry() -> Result<(), String> {

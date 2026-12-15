@@ -232,9 +232,32 @@ impl Program {
 
 pub(crate) fn parse(source: &str) -> Result<Vec<Statement>, Diagnostic> {
     let mut lines = Vec::new();
+    let mut pending = Vec::new();
+    let mut start = 1;
+    let mut nesting = 0usize;
     for (i, line) in source.lines().enumerate() {
-        let tokens = lex(line).map_err(|e| error(i + 1, e))?;
-        if !tokens.is_empty() { lines.push((i + 1, tokens)); }
+        let line_no = i + 1;
+        for token in lex(line).map_err(|e| error(line_no, e))? {
+            if token == Token::Separator {
+                if nesting != 0 { return Err(error(line_no, "括号内不能使用语句分隔符")); }
+                if !pending.is_empty() { lines.push((start, std::mem::take(&mut pending))); }
+                continue;
+            }
+            if pending.is_empty() { start = line_no; }
+            match token {
+                Token::Left => nesting += 1,
+                Token::Right => nesting = nesting.checked_sub(1).ok_or_else(|| error(line_no, "没有匹配的左括号"))?,
+                _ => {}
+            }
+            pending.push(token);
+            if pending.len() > 512 { return Err(error(start, "语句过长（最多512个词法单元）")); }
+        }
+        if nesting == 0 && !pending.is_empty() {
+            lines.push((start, std::mem::take(&mut pending)));
+        }
+    }
+    if nesting != 0 {
+        return Err(Diagnostic { line: start, message: "缺少右括号".into(), incomplete: true });
     }
     let mut p = Program { lines, pos: 0 };
     let result = p.block(0, false)?;

@@ -1,5 +1,6 @@
 mod compiler;
 mod lexer;
+mod punctuation;
 mod parser;
 mod value;
 mod vm;

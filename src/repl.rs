@@ -4,6 +4,8 @@ use wuj::{compile_program, Vm};
 
 const PRIMARY: &str = ">>> ";
 const SECONDARY: &str = "... ";
+const PASTE_START: &str = "\x1b[200~";
+const PASTE_END: &str = "\x1b[201~";
 
 fn exit_command(line: &str) -> bool {
     matches!(line.trim(), "退出" | "退出()" | "退出（）" | "exit" | "exit()" | "quit" | "quit()")
@@ -16,14 +18,19 @@ pub(crate) fn run(
     errors: &mut impl Write,
 ) -> io::Result<()> {
     let mut buffer = String::new();
+    let mut pasting = false;
     loop {
-        write!(output, "{}", if buffer.is_empty() { PRIMARY } else { SECONDARY })?;
-        output.flush()?;
+        if !pasting {
+            write!(output, "{}", if buffer.is_empty() { PRIMARY } else { SECONDARY })?;
+            output.flush()?;
+        }
         let mut line = String::new();
         match input.read_line(&mut line) {
             Ok(0) => {
                 writeln!(output)?;
-                if !buffer.is_empty() {
+                if pasting {
+                    writeln!(errors, "粘贴未完成")?;
+                } else if !buffer.is_empty() {
                     if let Err(e) = compile_program(&buffer, true) {
                         writeln!(errors, "{e}")?;
                     }
@@ -33,15 +40,28 @@ pub(crate) fn run(
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                 buffer.clear();
+                pasting = false;
                 writeln!(errors, "\nKeyboardInterrupt")?;
                 continue;
             }
             Err(e) => return Err(e),
         }
-        if buffer.is_empty() && exit_command(&line) {
+        // A bracketed paste may span multiple canonical terminal reads.
+        // Compile only once its end marker has arrived (and the terminal has
+        // delivered the final line, normally on Enter).
+        let mut pasted_line = pasting;
+        let mut rest = line.as_str();
+        while let Some(index) = rest.find(if pasting { PASTE_END } else { PASTE_START }) {
+            buffer.push_str(&rest[..index]);
+            rest = &rest[index + if pasting { PASTE_END.len() } else { PASTE_START.len() }..];
+            pasting = !pasting;
+            pasted_line = true;
+        }
+        if !pasted_line && buffer.is_empty() && exit_command(rest) {
             return Ok(());
         }
-        buffer.push_str(&line);
+        buffer.push_str(rest);
+        if pasting { continue; }
         match compile_program(&buffer, true) {
             Err(e) if e.incomplete => continue,
             Err(e) => writeln!(errors, "{e}")?,
