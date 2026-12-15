@@ -1,7 +1,8 @@
 use crate::compiler::{compile, Instruction};
 use crate::diagnostic::runtime_trace;
 use crate::environment::Environment;
-use crate::{containers, stdlib, modules};
+use crate::{containers, stdlib, modules, notation_runtime};
+use crate::notation_runtime::MathFrame;
 use crate::value::{binary, boolean, unary, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc};
 
@@ -56,12 +57,14 @@ struct Handler {
     binding: String,
     stack_len: usize,
     range_len: usize,
+    math_len: usize,
 }
 
 struct Frame {
     module: Option<PathBuf>,
     imported_as: Option<(Option<PathBuf>, String)>,
     handlers: Vec<Handler>,
+    math: Vec<MathFrame>,
     name: String,
     code: Arc<[Instruction]>,
     pc: usize,
@@ -73,7 +76,7 @@ struct Frame {
 
 impl Frame {
     fn new(name: String, code: Arc<[Instruction]>, locals: Option<Environment>) -> Self {
-        Self { name, code, pc: 0, line: 1, locals, stack: Vec::new(), ranges: Vec::new(), module: None, imported_as: None, handlers: Vec::new() }
+        Self { name, code, pc: 0, line: 1, locals, stack: Vec::new(), ranges: Vec::new(), module: None, imported_as: None, handlers: Vec::new(), math: Vec::new() }
     }
 
     fn pop(&mut self) -> Result<Value, String> {
@@ -129,6 +132,7 @@ impl Vm {
         let handler = frame.handlers.pop().expect("handler exists");
         frame.stack.truncate(handler.stack_len);
         frame.ranges.truncate(handler.range_len);
+        frame.math.truncate(handler.math_len);
         frame.pc = handler.target;
         let scope = self.scope_mut(frame.module.as_ref());
         frame.bindings(&mut scope.globals).define(handler.binding, Value::Text(message));
@@ -168,7 +172,7 @@ impl Vm {
                 let frame = frames.last_mut().ok_or("调用栈为空")?;
                 if frame.pc == frame.code.len() {
                     if frame.imported_as.is_some() {
-                        if !frame.stack.is_empty() || !frame.ranges.is_empty() || !frame.handlers.is_empty() {
+                        if !frame.stack.is_empty() || !frame.ranges.is_empty() || !frame.handlers.is_empty() || !frame.math.is_empty() {
                             return Err(trace(&frames, "模块执行结束时栈不平衡"));
                         }
                         let frame = frames.pop().expect("import frame exists");
@@ -181,7 +185,7 @@ impl Vm {
                     if depth != 1 {
                         return Err(trace(&frames, "函数缺少返回指令"));
                     }
-                    if !frame.stack.is_empty() || !frame.ranges.is_empty() || !frame.handlers.is_empty() {
+                    if !frame.stack.is_empty() || !frame.ranges.is_empty() || !frame.handlers.is_empty() || !frame.math.is_empty() {
                         return Err(trace(&frames, "字节码执行结束时栈不平衡"));
                     }
                     return Ok(());
@@ -209,6 +213,7 @@ impl Vm {
         match instruction {
             Instruction::Line(n) => frame.line = n,
             Instruction::Constant(v) => frame.stack.push(v),
+            Instruction::BuildSet(n) => { let values = frame.take(n)?; frame.stack.push(notation_runtime::make_set(values)?); }
             Instruction::BuildList(n) => { let values = frame.take(n)?; frame.stack.push(Value::List(values.into())); }
             Instruction::BuildTuple(n) => { let values = frame.take(n)?; frame.stack.push(Value::Tuple(values.into())); }
             Instruction::BuildMap(n) => { let values = frame.take(n.checked_mul(2).ok_or("字典过大")?)?; frame.stack.push(containers::map(values)?); }
@@ -220,10 +225,12 @@ impl Vm {
                 let value = if let Some((alias, member)) = n.split_once('.') {
                     match scope.aliases.get(alias).ok_or_else(|| format!("未引入模块：{alias}"))? {
                         modules::ModuleRef::File(path) => self.scope(Some(path)).globals.get(member).cloned().ok_or_else(|| format!("未定义模块变量：{n}"))?,
-                        modules::ModuleRef::Native(_) => return Err(format!("模块成员不是变量：{n}")),
+                        modules::ModuleRef::Native(native) => modules::constant(native, member).ok_or_else(|| format!("模块成员不是变量：{n}"))?,
                     }
                 } else {
-                    Environment::resolve(frame.locals.as_ref(), &scope.globals, &n)?.clone()
+                    if let Some(binder) = frame.math.iter().rev().find(|m| m.name == n) { binder.current() }
+                    else if let Ok(value) = Environment::resolve(frame.locals.as_ref(), &scope.globals, &n) { value.clone() }
+                    else { match n.as_str() { "π" => Value::Float(std::f64::consts::PI), "e" => Value::Float(std::f64::consts::E), _ => return Err(format!("未定义变量：{n}")) } }
                 };
                 frame.stack.push(value);
             }
@@ -243,6 +250,36 @@ impl Vm {
                 let b = frame.pop()?;
                 let a = frame.pop()?;
                 frame.stack.push(binary(op, a, b)?);
+            }
+            Instruction::CompareNext(op, target) => {
+                let rhs = frame.pop()?;
+                let lhs = frame.pop()?;
+                if boolean(binary(op, lhs, rhs.clone())?)? { frame.stack.push(rhs); }
+                else { frame.stack.push(Value::Bool(false)); frame.pc = target; }
+            }
+            Instruction::JumpIfTruth(expected, target) => {
+                if crate::value::truth(frame.stack.last().ok_or("操作数栈为空")?) == expected { frame.pc = target; }
+            }
+            Instruction::FoldStart(name, product, target) => {
+                let end = frame.pop()?; let start = frame.pop()?;
+                match MathFrame::fold(name, start, end, product)? {
+                    Ok(math) => frame.math.push(math),
+                    Err(identity) => { frame.stack.push(identity); frame.pc = target; }
+                }
+            }
+            Instruction::SampleStart(name, derivative, target) => {
+                let end = frame.pop()?; let start = frame.pop()?;
+                match MathFrame::sample(name, start, end, derivative)? {
+                    Ok(math) => frame.math.push(math),
+                    Err(identity) => { frame.stack.push(identity); frame.pc = target; }
+                }
+            }
+            Instruction::MathNext(target) => {
+                let value = frame.pop()?;
+                let math = frame.math.last_mut().ok_or("数学计算栈为空")?;
+                if let Some(result) = math.advance(value)? {
+                    frame.math.pop(); frame.stack.push(result);
+                } else { frame.pc = target; }
             }
             Instruction::RequireBool => {
                 let b = boolean(frame.pop()?)?;
@@ -310,7 +347,7 @@ impl Vm {
             }
             Instruction::PushHandler(target, binding) => {
                 if target >= frame.code.len() { return Err("无效异常处理地址".into()); }
-                frame.handlers.push(Handler { target, binding, stack_len: frame.stack.len(), range_len: frame.ranges.len() });
+                frame.handlers.push(Handler { target, binding, stack_len: frame.stack.len(), range_len: frame.ranges.len(), math_len: frame.math.len() });
             }
             Instruction::PopHandler => { frame.handlers.pop().ok_or("异常处理栈为空")?; }
             Instruction::Raise => return Err(format!("抛出：{}", frame.pop()?)),
@@ -361,7 +398,10 @@ impl Vm {
                 } else { (module.clone(), name.as_str(), false) };
                 let Some(function) = self.scope(target.as_ref()).functions.get(member) else {
                     if qualified { return Err(format!("未定义模块函数：{name}")); }
-                    let value = stdlib::call(member, &frame.stack[start..]).ok_or_else(|| format!("未定义函数：{name}"))??;
+                    let value = if member == "print" {
+                        output(&frame.stack[start..].iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))?;
+                        Value::Null
+                    } else { stdlib::call(member, &frame.stack[start..]).ok_or_else(|| format!("未定义函数：{name}"))?? };
                     frame.stack.truncate(start);
                     frame.stack.push(value);
                     return Ok(());

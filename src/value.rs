@@ -140,6 +140,9 @@ fn float_binary(op: Op, a: f64, b: f64) -> Result<Value, String> {
 
 // Mixed integer/float operations use IEEE 754 binary64 conversion.
 pub(crate) fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
+    if matches!(op, Op::Eq | Op::Ne) {
+        return Ok(Value::Bool(crate::notation_runtime::equal(&a,&b) == (op == Op::Eq)));
+    }
     if matches!(op, Op::In | Op::NotIn | Op::Union | Op::Intersect | Op::Difference | Op::Subset | Op::ProperSubset | Op::Superset | Op::ProperSuperset) || matches!((&a, &b), (Value::Set(_), Value::Set(_))) {
         return crate::notation_runtime::sets(op, a, b);
     }
