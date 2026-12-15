@@ -29,3 +29,7 @@ Wuj 采用上述行为设计，不复制 CPython 实现，不依赖 Python。Wuj
 ## 尚未实现
 
 目前为基础 REPL，不具备 PyREPL 的历史、自动缩进、补全、多行行编辑、完整 Ctrl-C 信号接管和运行中断。只有输入层返回 Interrupted 时才清除输入缓冲；操作系统默认 SIGINT 仍可能结束进程。未实现 Python 的 -m、sys.argv、启动文件、可配置 displayhook 或完整异常体系。暂不引入第三方依赖。
+
+## 0.4.2 多行粘贴
+
+TTY 输入和输出时启用 bracketed paste 模式（CSI ?2004h），识别 CSI 200~ / CSI 201~ 边界，收集整段代码再编译；正常退出关闭该模式。输入层仍是系统 canonical line discipline，通常需要 Enter 提交最后一行，不提供 Bash Readline 的完整光标编辑、历史和屏幕重绘。普通多行输入和括号续行也可使用。无 bracketed paste 支持的终端仍逐个完整语句执行。
