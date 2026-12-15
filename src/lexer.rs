@@ -90,6 +90,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Token>, String> {
             '[' => Token::ListLeft, ']' => Token::ListRight,
             '{' => Token::MapLeft, '}' => Token::MapRight,
             '^' => Token::Operator(Op::Pow),
+            '.' => Token::Dot,
             ':' | '：' => Token::Colon,
             ',' | '，' => Token::Comma,
             ';' => Token::Separator,

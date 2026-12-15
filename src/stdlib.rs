@@ -3,6 +3,9 @@ use crate::Value;
 
 pub const BUILTINS: &[&str] = &[
     "类型", "文本", "长度", "绝对值", "平方根", "求和", "均值", "方差", "样本方差", "标准差", "样本标准差", "中位数", "最小值", "最大值", "排序", "追加", "键", "值", "包含", "更新", "正弦", "余弦", "自然对数", "指数", "圆周率", "点积", "转置", "矩阵乘法",
+    "整数", "浮点数", "布尔值", "正切", "向下取整", "向上取整", "四舍五入",
+    "读取文本", "写入文本", "追加文本", "存在", "列出目录", "当前目录", "环境变量", "系统名称", "处理器架构", "时间戳",
+    "分割", "连接", "替换", "去除空白", "协方差", "相关系数", "线性回归",
 ];
 
 fn exactly_one<'a>(name: &str, args: &'a [Value]) -> Result<&'a Value, String> {
@@ -145,6 +148,6 @@ pub(crate) fn call(name: &str, args: &[Value]) -> Option<Result<Value, String>> 
         "圆周率" if args.is_empty() => finite(std::f64::consts::PI),
         "圆周率" => Err("圆周率不接受参数".into()),
         "点积" | "转置" | "矩阵乘法" => crate::math::call(name, args),
-        _ => Err("未知内置函数".into()),
+        _ => crate::native::call(name, args),
     })())
 }

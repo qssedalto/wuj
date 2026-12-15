@@ -38,7 +38,14 @@ impl Expressions<'_> {
         self.pos += 1;
         let mut left = match token {
             Token::Literal(v) => Expr::Literal(v),
-            Token::Word(n) if !reserved(&n) => {
+            Token::Word(mut n) if !reserved(&n) => {
+                if self.take(&Token::Dot) {
+                    let Some(Token::Word(member)) = self.tokens.get(self.pos) else { return Err("模块成员名缺失".into()); };
+                    if reserved(member) { return Err("无效模块成员名".into()); }
+                    n.push('.');
+                    n.push_str(member);
+                    self.pos += 1;
+                }
                 if self.tokens.get(self.pos) != Some(&Token::Left) {
                     Expr::Name(n)
                 } else {
@@ -147,10 +154,35 @@ impl Program {
     fn block(&mut self, depth: usize, in_function: bool, in_loop: bool) -> Result<Vec<Statement>, Diagnostic> {
         let mut statements = Vec::new();
         while let Some((line, tokens)) = self.lines.get(self.pos).cloned() {
-            if word(tokens.first(), "结束") || word(tokens.first(), "否则") { break; }
+            if word(tokens.first(), "结束") || word(tokens.first(), "否则") || word(tokens.first(), "捕获") { break; }
             if depth > 64 { return Err(error(line, "语句块嵌套过深")); }
             self.pos += 1;
             let kind = match tokens.as_slice() {
+                [Token::Word(k), rest @ ..] if k == "引入" => {
+                    if depth != 0 { return Err(error(line, "引入只能在模块顶层使用")); }
+                    match rest {
+                        [Token::Word(module)] => Kind::Import(module.clone(), name(module, line)?, true),
+                        [Token::Word(module), Token::Word(link), Token::Word(alias)] if link == "为" => Kind::Import(module.clone(), name(alias, line)?, true),
+                        [Token::Literal(Value::Text(path)), Token::Word(link), Token::Word(alias)] if link == "为" => Kind::Import(path.clone(), name(alias, line)?, false),
+                        _ => return Err(error(line, "引入语法：引入 数学 或 引入 「文件.wuj」 为 名称")),
+                    }
+                }
+                [Token::Word(k), rest @ ..] if k == "抛出" => Kind::Raise(expression(rest, line)?),
+                [Token::Word(k), Token::Colon] if k == "尝试" => {
+                    let body = self.block(depth + 1, in_function, in_loop)?;
+                    let Some((catch_line, catch)) = self.lines.get(self.pos) else {
+                        return Err(Diagnostic { line, message: "尝试缺少捕获和结束".into(), incomplete: true });
+                    };
+                    let [Token::Word(marker), Token::Word(binding), Token::Colon] = catch.as_slice() else {
+                        return Err(error(*catch_line, "需要捕获 名称："));
+                    };
+                    if marker != "捕获" { return Err(error(*catch_line, "需要捕获 名称：")); }
+                    let binding = name(binding, *catch_line)?;
+                    self.pos += 1;
+                    let handler = self.block(depth + 1, in_function, in_loop)?;
+                    self.end(line)?;
+                    Kind::Try(body, binding, handler)
+                }
                 [Token::Word(k)] if k == "跳出" || k == "继续" => {
                     if !in_loop { return Err(error(line, "跳出和继续只能在循环中使用")); }
                     if k == "跳出" { Kind::Break } else { Kind::Continue }
@@ -165,24 +197,39 @@ impl Program {
                     if rest.last() != Some(&Token::Right) {
                         return Err(error(line, "函数参数缺少右括号"));
                     }
-                    let mut params = Vec::new();
-                    let mut p = &rest[..rest.len()-1];
-                    while !p.is_empty() {
-                        let [Token::Word(param), tail @ ..] = p else {
+                    let mut params: Vec<(String, Option<Expr>)> = Vec::new();
+                    let mut variadic = None;
+                    let mut seen_default = false;
+                    let mut parser = Expressions { tokens: &rest[..rest.len()-1], pos: 0 };
+                    while parser.pos < parser.tokens.len() {
+                        let is_rest = parser.take(&Token::Operator(Op::Mul));
+                        let Some(Token::Word(param)) = parser.tokens.get(parser.pos) else {
                             return Err(error(line, "无效的函数参数"));
                         };
                         let param = name(param, line)?;
-                        if params.contains(&param) { return Err(error(line, "函数参数重复")); }
-                        params.push(param);
-                        if tail.is_empty() { break; }
-                        if tail.first() != Some(&Token::Comma) || tail.len() == 1 {
+                        parser.pos += 1;
+                        if params.iter().any(|(n, _)| n == &param) { return Err(error(line, "函数参数重复")); }
+                        if is_rest {
+                            variadic = Some(param);
+                            if parser.pos != parser.tokens.len() { return Err(error(line, "可变参数必须位于末尾")); }
+                            break;
+                        }
+                        let default = if parser.take(&Token::Assign) {
+                            seen_default = true;
+                            Some(parser.parse(0, 0).map_err(|e| error(line, e))?)
+                        } else {
+                            if seen_default { return Err(error(line, "必需参数不能位于默认参数之后")); }
+                            None
+                        };
+                        params.push((param, default));
+                        if parser.pos == parser.tokens.len() { break; }
+                        if !parser.take(&Token::Comma) || parser.pos == parser.tokens.len() {
                             return Err(error(line, "函数参数之间需要逗号"));
                         }
-                        p = &tail[1..];
                     }
                     let body = self.block(depth + 1, true, false)?;
                     self.end(line)?;
-                    Kind::Function(n, params, body)
+                    Kind::Function(n, params, variadic, body)
                 }
                 [Token::Word(k), rest @ ..] if k == "返回" => {
                     if !in_function { return Err(error(line, "返回只能在函数内部使用")); }
@@ -238,7 +285,27 @@ impl Program {
                     Kind::For(n, start, end, body)
                 }
                 [Token::Word(n), Token::Assign, rest @ ..] => Kind::Assign(name(n, line)?, expression(rest, line)?),
-                _ => Kind::Evaluate(expression(&tokens, line)?),
+                _ => {
+                    let mut p = Expressions { tokens: &tokens, pos: 0 };
+                    let target = p.parse(0, 0).map_err(|e| error(line, e))?;
+                    if p.take(&Token::Assign) {
+                        let mut path = Vec::new();
+                        let mut target = target;
+                        let root = loop {
+                            match target {
+                                Expr::Index(base, key) => { path.push(*key); target = *base; }
+                                Expr::Name(n) if !n.contains('.') => break n,
+                                _ => return Err(error(line, "索引赋值需要普通变量及索引路径")),
+                            }
+                        };
+                        if path.is_empty() { return Err(error(line, "无效赋值目标")); }
+                        path.reverse();
+                        Kind::SetIndex(root, path, expression(&tokens[p.pos..], line)?)
+                    } else {
+                        if p.pos != tokens.len() { return Err(error(line, "表达式后存在多余内容")); }
+                        Kind::Evaluate(target)
+                    }
+                }
             };
             statements.push(Statement { line, kind });
         }

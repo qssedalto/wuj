@@ -21,6 +21,10 @@ fn version() -> String {
 }
 
 fn execute(vm: &mut Interpreter, source: &str, filename: &str) -> Result<(), String> {
+    if !matches!(filename, "<stdin>" | "<command>") {
+        let path = std::path::Path::new(filename).canonicalize().map_err(|e| e.to_string())?;
+        if let Some(parent) = path.parent() { vm.set_base_dir(parent); }
+    }
     let code = Interpreter::compile(source, false).map_err(|e| format!("{filename}: {e}"))?;
     let mut out = io::stdout().lock();
     vm.run_compiled_with_output(&code, |text| {

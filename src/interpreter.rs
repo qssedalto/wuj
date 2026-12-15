@@ -24,6 +24,8 @@ pub struct Interpreter {
 }
 
 impl Interpreter {
+    pub fn set_base_dir(&mut self, path: impl AsRef<std::path::Path>) { self.vm.set_base_dir(path); }
+
     pub fn with_instruction_limit(limit: usize) -> Self {
         Self { vm: Vm::with_instruction_limit(limit) }
     }

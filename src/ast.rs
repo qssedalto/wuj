@@ -23,7 +23,11 @@ pub(crate) struct Statement {
 
 #[derive(Debug)]
 pub(crate) enum Kind {
-    Function(String, Vec<String>, Vec<Statement>),
+    Function(String, Vec<(String, Option<Expr>)>, Option<String>, Vec<Statement>),
+    Import(String, String, bool),
+    Try(Vec<Statement>, String, Vec<Statement>),
+    Raise(Expr),
+    SetIndex(String, Vec<Expr>, Expr),
     Return(Expr),
     Define(String, Expr),
     Assign(String, Expr),

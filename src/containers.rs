@@ -83,3 +83,27 @@ pub(crate) fn iterable(value: Value) -> Result<std::sync::Arc<[Value]>, String> 
         _ => Err("该类型不可遍历".into()),
     }
 }
+
+/// Persistent update: copy only containers along the indexed path.
+pub(crate) fn set_path(value: Value, keys: &[Value], replacement: Value) -> Result<Value, String> {
+    let Some((key, rest)) = keys.split_first() else { return Ok(replacement); };
+    match value {
+        Value::List(items) => {
+            let at = offset(key, items.len())?;
+            let updated = set_path(items[at].clone(), rest, replacement)?;
+            let mut items = items.to_vec();
+            items[at] = updated;
+            Ok(Value::List(items.into()))
+        }
+        Value::Map(items) => {
+            let Value::Text(key) = key else { return Err("字典键必须为文本".into()); };
+            let updated = if rest.is_empty() { replacement } else {
+                set_path(items.get(key).cloned().ok_or_else(|| format!("字典中没有键：{key}"))?, rest, replacement)?
+            };
+            let mut items = (*items).clone();
+            items.insert(key.clone(), updated);
+            Ok(Value::Map(items.into()))
+        }
+        _ => Err("索引赋值只支持列表和字典".into()),
+    }
+}

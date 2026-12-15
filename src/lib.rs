@@ -6,6 +6,8 @@ mod environment;
 mod interpreter;
 mod lexer;
 mod math;
+mod modules;
+mod native;
 mod parser;
 mod punctuation;
 mod stdlib;
