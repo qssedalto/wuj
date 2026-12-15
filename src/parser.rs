@@ -9,6 +9,29 @@ struct Expressions<'a> {
     pos: usize,
 }
 impl Expressions<'_> {
+    fn take(&mut self, token: &Token) -> bool {
+        if self.tokens.get(self.pos) == Some(token) { self.pos += 1; true } else { false }
+    }
+    fn expect(&mut self, token: &Token) -> Result<(), String> {
+        if self.take(token) { Ok(()) } else { Err(format!("需要符号：{token:?}")) }
+    }
+    fn sequence(&mut self, close: Token, depth: usize) -> Result<Vec<Expr>, String> {
+        let mut items = Vec::new();
+        if !self.take(&close) {
+            loop {
+                items.push(self.parse(0, depth + 1)?);
+                if self.take(&close) { break; }
+                self.expect(&Token::Comma)?;
+                if self.take(&close) { break; }
+            }
+        }
+        Ok(items)
+    }
+    fn optional_bound(&mut self, depth: usize) -> Result<Expr, String> {
+        if matches!(self.tokens.get(self.pos), Some(Token::Colon | Token::ListRight)) {
+            Ok(Expr::Literal(Value::Null))
+        } else { self.parse(0, depth + 1) }
+    }
     fn parse(&mut self, min: u8, depth: usize) -> Result<Expr, String> {
         if depth > 128 { return Err("表达式嵌套过深".into()); }
         let token = self.tokens.get(self.pos).cloned().ok_or("缺少表达式")?;
@@ -39,19 +62,54 @@ impl Expressions<'_> {
                 Expr::Unary(op, Box::new(self.parse(7, depth + 1)?))
             }
             Token::Left => {
-                let inner = self.parse(0, depth + 1)?;
-                if self.tokens.get(self.pos) != Some(&Token::Right) { return Err("缺少右括号".into()); }
-                self.pos += 1;
-                inner
+                if self.take(&Token::Right) { Expr::Tuple(Vec::new()) }
+                else {
+                    let first = self.parse(0, depth + 1)?;
+                    if self.take(&Token::Comma) {
+                        let mut items = vec![first];
+                        items.extend(self.sequence(Token::Right, depth)?);
+                        Expr::Tuple(items)
+                    } else { self.expect(&Token::Right)?; first }
+                }
+            }
+            Token::ListLeft => Expr::List(self.sequence(Token::ListRight, depth)?),
+            Token::MapLeft => {
+                let mut pairs = Vec::new();
+                if !self.take(&Token::MapRight) {
+                    loop {
+                        let key = self.parse(0, depth + 1)?;
+                        self.expect(&Token::Colon)?;
+                        let value = self.parse(0, depth + 1)?;
+                        pairs.push((key, value));
+                        if self.take(&Token::MapRight) { break; }
+                        self.expect(&Token::Comma)?;
+                        if self.take(&Token::MapRight) { break; }
+                    }
+                }
+                Expr::Map(pairs)
             }
             _ => return Err("无效表达式".into()),
         };
-        while let Some(Token::Operator(op)) = self.tokens.get(self.pos) {
+        loop {
+            if self.take(&Token::ListLeft) {
+                let first = self.optional_bound(depth)?;
+                if self.take(&Token::Colon) {
+                    let end = self.optional_bound(depth)?;
+                    let step = if self.take(&Token::Colon) { self.optional_bound(depth)? } else { Expr::Literal(Value::Null) };
+                    self.expect(&Token::ListRight)?;
+                    left = Expr::Slice(Box::new(left), Box::new(first), Box::new(end), Box::new(step));
+                } else {
+                    self.expect(&Token::ListRight)?;
+                    left = Expr::Index(Box::new(left), Box::new(first));
+                }
+                continue;
+            }
+            let Some(Token::Operator(op)) = self.tokens.get(self.pos) else { break; };
             let op = *op;
             let Some(p) = op.precedence() else { break; };
             if p < min { break; }
             self.pos += 1;
-            let right = self.parse(p + 1, depth + 1)?;
+            let right = self.parse(if op == Op::Pow { p } else { p + 1 }, depth + 1)?;
             left = Expr::Binary(op, Box::new(left), Box::new(right));
         }
         Ok(left)
@@ -86,13 +144,17 @@ struct Program {
 }
 
 impl Program {
-    fn block(&mut self, depth: usize, in_function: bool) -> Result<Vec<Statement>, Diagnostic> {
+    fn block(&mut self, depth: usize, in_function: bool, in_loop: bool) -> Result<Vec<Statement>, Diagnostic> {
         let mut statements = Vec::new();
         while let Some((line, tokens)) = self.lines.get(self.pos).cloned() {
             if word(tokens.first(), "结束") || word(tokens.first(), "否则") { break; }
             if depth > 64 { return Err(error(line, "语句块嵌套过深")); }
             self.pos += 1;
             let kind = match tokens.as_slice() {
+                [Token::Word(k)] if k == "跳出" || k == "继续" => {
+                    if !in_loop { return Err(error(line, "跳出和继续只能在循环中使用")); }
+                    if k == "跳出" { Kind::Break } else { Kind::Continue }
+                }
                 [Token::Word(k), ..] if k == "函数" => {
                     if depth != 0 { return Err(error(line, "函数只能在程序顶层定义")); }
                     let h = header(&tokens, line)?;
@@ -118,7 +180,7 @@ impl Program {
                         }
                         p = &tail[1..];
                     }
-                    let body = self.block(depth + 1, true)?;
+                    let body = self.block(depth + 1, true, false)?;
                     self.end(line)?;
                     Kind::Function(n, params, body)
                 }
@@ -133,7 +195,7 @@ impl Program {
                 [Token::Word(k), rest @ ..] if k == "输出" => Kind::Print(expression(rest, line)?),
                 [Token::Word(k), ..] if k == "如果" => {
                     let cond = expression(header(&tokens, line)?, line)?;
-                    let yes = self.block(depth + 1, in_function)?;
+                    let yes = self.block(depth + 1, in_function, in_loop)?;
                     let mut no = Vec::new();
                     if let Some((other_line, other)) = self.lines.get(self.pos) {
                         if word(other.first(), "否则") {
@@ -141,7 +203,7 @@ impl Program {
                                 return Err(error(*other_line, "否则语句应写为：否则："));
                             }
                             self.pos += 1;
-                            no = self.block(depth + 1, in_function)?;
+                            no = self.block(depth + 1, in_function, in_loop)?;
                         }
                     }
                     self.end(line)?;
@@ -149,7 +211,7 @@ impl Program {
                 }
                 [Token::Word(k), ..] if k == "当" => {
                     let cond = expression(header(&tokens, line)?, line)?;
-                    let body = self.block(depth + 1, in_function)?;
+                    let body = self.block(depth + 1, in_function, true)?;
                     self.end(line)?;
                     Kind::While(cond, body)
                 }
@@ -158,12 +220,20 @@ impl Program {
                     let [Token::Word(n), Token::Word(from), rest @ ..] = h else {
                         return Err(error(line, "对于语法：对于 变量 从 起点 到 终点："));
                     };
-                    if from != "从" { return Err(error(line, "对于语句缺少“从”")); }
+                    if from == "在" {
+                        let iterable = expression(rest, line)?;
+                        let n = name(n, line)?;
+                        let body = self.block(depth + 1, in_function, true)?;
+                        self.end(line)?;
+                        statements.push(Statement { line, kind: Kind::Each(n, iterable, body) });
+                        continue;
+                    }
+                    if from != "从" { return Err(error(line, "对于语句需要“从”或“在”")); }
                     let split = rest.iter().position(|t| word(Some(t), "到")).ok_or_else(|| error(line, "对于语句缺少“到”"))?;
                     let start = expression(&rest[..split], line)?;
                     let end = expression(&rest[split+1..], line)?;
                     let n = name(n, line)?;
-                    let body = self.block(depth + 1, in_function)?;
+                    let body = self.block(depth + 1, in_function, true)?;
                     self.end(line)?;
                     Kind::For(n, start, end, body)
                 }
@@ -190,33 +260,37 @@ pub(crate) fn parse(source: &str) -> Result<Vec<Statement>, Diagnostic> {
     let mut lines = Vec::new();
     let mut pending = Vec::new();
     let mut start = 1;
-    let mut nesting = 0usize;
+    let mut nesting = Vec::new();
     for (i, line) in source.lines().enumerate() {
         let line_no = i + 1;
         for token in lex(line).map_err(|e| error(line_no, e))? {
             if token == Token::Separator {
-                if nesting != 0 { return Err(error(line_no, "括号内不能使用语句分隔符")); }
+                if !nesting.is_empty() { return Err(error(line_no, "括号内不能使用语句分隔符")); }
                 if !pending.is_empty() { lines.push((start, std::mem::take(&mut pending))); }
                 continue;
             }
             if pending.is_empty() { start = line_no; }
             match token {
-                Token::Left => nesting += 1,
-                Token::Right => nesting = nesting.checked_sub(1).ok_or_else(|| error(line_no, "没有匹配的左括号"))?,
+                Token::Left => nesting.push(Token::Right),
+                Token::ListLeft => nesting.push(Token::ListRight),
+                Token::MapLeft => nesting.push(Token::MapRight),
+                Token::Right | Token::ListRight | Token::MapRight => {
+                    if nesting.pop().as_ref() != Some(&token) { return Err(error(line_no, "括号不匹配")); }
+                }
                 _ => {}
             }
             pending.push(token);
             if pending.len() > 512 { return Err(error(start, "语句过长（最多512个词法单元）")); }
         }
-        if nesting == 0 && !pending.is_empty() {
+        if nesting.is_empty() && !pending.is_empty() {
             lines.push((start, std::mem::take(&mut pending)));
         }
     }
-    if nesting != 0 {
+    if !nesting.is_empty() {
         return Err(Diagnostic { line: start, message: "缺少右括号".into(), incomplete: true });
     }
     let mut p = Program { lines, pos: 0 };
-    let result = p.block(0, false)?;
+    let result = p.block(0, false, false)?;
     if let Some((line, _)) = p.lines.get(p.pos) {
         return Err(error(*line, "没有匹配的如果或循环语句块"));
     }

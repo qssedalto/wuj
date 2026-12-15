@@ -7,6 +7,9 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Text(String),
+    List(std::sync::Arc<[Value]>),
+    Tuple(std::sync::Arc<[Value]>),
+    Map(std::sync::Arc<std::collections::BTreeMap<String, Value>>),
 }
 
 impl fmt::Display for Value {
@@ -17,13 +20,37 @@ impl fmt::Display for Value {
             Self::Float(n) => write!(f, "{n:?}"),
             Self::Bool(b) => f.write_str(if *b { "真" } else { "假" }),
             Self::Text(s) => f.write_str(s),
+            Self::List(items) | Self::Tuple(items) => {
+                let tuple = matches!(self, Self::Tuple(_));
+                f.write_str(if tuple { "(" } else { "[" })?;
+                for (i, value) in items.iter().enumerate() {
+                    if i != 0 { f.write_str(", ")?; }
+                    write!(f, "{}", value.repr())?;
+                }
+                if tuple && items.len() == 1 { f.write_str(",")?; }
+                f.write_str(if tuple { ")" } else { "]" })
+            }
+            Self::Map(items) => {
+                f.write_str("{")?;
+                for (i, (key, value)) in items.iter().enumerate() {
+                    if i != 0 { f.write_str(", ")?; }
+                    write!(f, "{key:?}: {}", value.repr())?;
+                }
+                f.write_str("}")
+            }
         }
+    }
+}
+
+impl Value {
+    pub(crate) fn repr(&self) -> String {
+        match self { Self::Text(s) => format!("{s:?}"), _ => self.to_string() }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
-    Add, Sub, Mul, Div, Rem, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Not,
+    Add, Sub, Mul, Div, Rem, Pow, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Not,
 }
 
 impl Op {
@@ -35,6 +62,7 @@ impl Op {
             Self::Lt | Self::Le | Self::Gt | Self::Ge => 4,
             Self::Add | Self::Sub => 5,
             Self::Mul | Self::Div | Self::Rem => 6,
+            Self::Pow => 8,
             Self::Not => return None,
         })
     }
@@ -70,6 +98,7 @@ fn float_binary(op: Op, a: f64, b: f64) -> Result<Value, String> {
         Op::Mul => finite(a * b),
         Op::Div => finite(a / b),
         Op::Rem => finite(a % b),
+        Op::Pow => finite(a.powf(b)),
         Op::Eq => Ok(Value::Bool(a == b)),
         Op::Ne => Ok(Value::Bool(a != b)),
         Op::Lt => Ok(Value::Bool(a < b)),
@@ -95,6 +124,8 @@ pub(crate) fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
                 Op::Mul => a.checked_mul(b),
                 Op::Div => a.checked_div(b),
                 Op::Rem => a.checked_rem(b),
+                Op::Pow if b < 0 => return float_binary(op, a as f64, b as f64),
+                Op::Pow => u32::try_from(b).ok().and_then(|exp| a.checked_pow(exp)),
                 Op::Eq => return Ok(Value::Bool(a == b)),
                 Op::Ne => return Ok(Value::Bool(a != b)),
                 Op::Lt => return Ok(Value::Bool(a < b)),
@@ -108,6 +139,19 @@ pub(crate) fn binary(op: Op, a: Value, b: Value) -> Result<Value, String> {
         (Value::Float(a), Value::Float(b)) => float_binary(op, a, b),
         (Value::Int(a), Value::Float(b)) => float_binary(op, a as f64, b),
         (Value::Float(a), Value::Int(b)) => float_binary(op, a, b as f64),
+        (Value::List(a), Value::List(b)) => match op {
+            Op::Add => Ok(Value::List(a.iter().chain(b.iter()).cloned().collect::<Vec<_>>().into())),
+            Op::Eq => Ok(Value::Bool(a == b)),
+            Op::Ne => Ok(Value::Bool(a != b)),
+            _ => Err("无效的列表运算".into()),
+        },
+        (Value::Tuple(a), Value::Tuple(b)) => match op {
+            Op::Add => Ok(Value::Tuple(a.iter().chain(b.iter()).cloned().collect::<Vec<_>>().into())),
+            Op::Eq => Ok(Value::Bool(a == b)),
+            Op::Ne => Ok(Value::Bool(a != b)),
+            _ => Err("无效的元组运算".into()),
+        },
+        (Value::Map(a), Value::Map(b)) if matches!(op, Op::Eq | Op::Ne) => Ok(Value::Bool((a == b) == (op == Op::Eq))),
         (Value::Text(a), Value::Text(b)) => match op {
             Op::Add => Ok(Value::Text(a + &b)),
             Op::Eq => Ok(Value::Bool(a == b)),

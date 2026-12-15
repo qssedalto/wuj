@@ -1,7 +1,7 @@
 use crate::compiler::{compile, Instruction};
 use crate::diagnostic::runtime_trace;
 use crate::environment::Environment;
-use crate::stdlib;
+use crate::{containers, stdlib};
 use crate::value::{binary, boolean, unary, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -30,10 +30,9 @@ impl Default for Vm {
     }
 }
 
-struct RangeFrame {
-    name: String,
-    current: i64,
-    end: i64,
+enum RangeFrame {
+    Numeric { name: String, current: i64, end: i64 },
+    Items { name: String, values: Arc<[Value]>, next: usize },
 }
 
 struct Frame {
@@ -53,6 +52,11 @@ impl Frame {
 
     fn pop(&mut self) -> Result<Value, String> {
         self.stack.pop().ok_or_else(|| "操作数栈为空".into())
+    }
+
+    fn take(&mut self, count: usize) -> Result<Vec<Value>, String> {
+        let start = self.stack.len().checked_sub(count).ok_or("操作数栈为空")?;
+        Ok(self.stack.split_off(start))
     }
 
     fn bindings<'a>(&'a mut self, globals: &'a mut Environment) -> &'a mut Environment {
@@ -127,6 +131,12 @@ impl Vm {
         match instruction {
             Instruction::Line(n) => frame.line = n,
             Instruction::Constant(v) => frame.stack.push(v),
+            Instruction::BuildList(n) => { let values = frame.take(n)?; frame.stack.push(Value::List(values.into())); }
+            Instruction::BuildTuple(n) => { let values = frame.take(n)?; frame.stack.push(Value::Tuple(values.into())); }
+            Instruction::BuildMap(n) => { let values = frame.take(n.checked_mul(2).ok_or("字典过大")?)?; frame.stack.push(containers::map(values)?); }
+            Instruction::Index => { let key = frame.pop()?; let value = frame.pop()?; frame.stack.push(containers::index(value, key)?); }
+            Instruction::Slice => { let step = frame.pop()?; let end = frame.pop()?; let start = frame.pop()?; let value = frame.pop()?; frame.stack.push(containers::slice(value, start, end, step)?); }
+            Instruction::DropLoop => { frame.ranges.pop().ok_or("循环栈为空")?; }
             Instruction::Load(n) => {
                 let value = Environment::resolve(frame.locals.as_ref(), &self.globals, &n)?.clone();
                 frame.stack.push(value);
@@ -156,10 +166,7 @@ impl Vm {
             Instruction::Display => {
                 let value = frame.pop()?;
                 if value != Value::Null {
-                    let text = match &value {
-                        Value::Text(s) => format!("{s:?}"),
-                        _ => value.to_string(),
-                    };
+                    let text = value.repr();
                     output(&text)?;
                     self.globals.define("_".into(), value);
                 }
@@ -176,20 +183,35 @@ impl Vm {
                     frame.pc = target;
                 } else {
                     frame.bindings(&mut self.globals).define(n.clone(), Value::Int(start));
-                    frame.ranges.push(RangeFrame { name: n, current: start, end });
+                    frame.ranges.push(RangeFrame::Numeric { name: n, current: start, end });
                 }
             }
             Instruction::ForNext(target) => {
-                let range = frame.ranges.last_mut().ok_or("循环栈为空")?;
-                if range.current < range.end {
-                    range.current += 1;
-                    let name = range.name.clone();
-                    let value = Value::Int(range.current);
+                let Some(RangeFrame::Numeric { name, current, end }) = frame.ranges.last_mut() else { return Err("数值循环栈错误".into()); };
+                if *current < *end {
+                    *current += 1;
+                    let name = name.clone();
+                    let value = Value::Int(*current);
                     frame.bindings(&mut self.globals).define(name, value);
                     frame.pc = target;
-                } else {
-                    frame.ranges.pop();
-                }
+                } else { frame.ranges.pop(); }
+            }
+            Instruction::EachStart(name, target) => {
+                let values = containers::iterable(frame.pop()?)?;
+                if let Some(first) = values.first() {
+                    frame.bindings(&mut self.globals).define(name.clone(), first.clone());
+                    frame.ranges.push(RangeFrame::Items { name, values, next: 1 });
+                } else { frame.pc = target; }
+            }
+            Instruction::EachNext(target) => {
+                let Some(RangeFrame::Items { name, values, next }) = frame.ranges.last_mut() else { return Err("遍历循环栈错误".into()); };
+                if let Some(value) = values.get(*next) {
+                    *next += 1;
+                    let name = name.clone();
+                    let value = value.clone();
+                    frame.bindings(&mut self.globals).define(name, value);
+                    frame.pc = target;
+                } else { frame.ranges.pop(); }
             }
             Instruction::Function(name, params, body) => {
                 if depth != 1 { return Err("函数只能在主程序定义".into()); }

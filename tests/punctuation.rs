@@ -20,14 +20,14 @@ fn fullwidth_numbers_operators_and_separators() {
 
 #[test]
 fn aliases_and_multiline_expression() {
-    assert_eq!(run("函数 加【甲、乙】︓\n返回 甲﹢乙；结束\n输出 加（\n  ２、\n  ３\n）\n输出 〔２＋３〕×［４］"), ["5", "20"]);
+    assert_eq!(run("函数 加【甲、乙】︓\n返回 甲﹢乙；结束\n输出 加（\n  ２、\n  ３\n）\n输出 〔２＋３〕×【４】"), ["5", "20"]);
     assert!(compile_program("输出 （1 +\n", true).unwrap_err().incomplete);
     assert!(compile_program("输出 1）", false).is_err());
 }
 
 #[test]
 fn reserved_punctuation_is_not_silently_discarded() {
-    for source in ["输出 1？", "输出 1……", "输出 2＾3", "输出 1｜2", "输出 1·2", "输出 1⋮2"] {
+    for source in ["输出 1？", "输出 1……", "输出 1｜2", "输出 1·2", "输出 1⋮2"] {
         assert!(compile_program(source, false).is_err(), "{source}");
     }
 }

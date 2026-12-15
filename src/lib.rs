@@ -1,9 +1,11 @@
 mod ast;
 mod compiler;
+mod containers;
 mod diagnostic;
 mod environment;
 mod interpreter;
 mod lexer;
+mod math;
 mod parser;
 mod punctuation;
 mod stdlib;
