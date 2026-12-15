@@ -15,6 +15,7 @@ pub enum Instruction {
     Binary(Op),
     RequireBool,
     Print,
+    Display,
     Pop,
     Jump(usize),
     JumpIfFalse(usize),
@@ -85,7 +86,7 @@ fn statements(stmts: Vec<Statement>, code: &mut Vec<Instruction>, interactive: b
             Kind::Define(n, e) => { emit(e, code); code.push(Instruction::Store(n)); }
             Kind::Assign(n, e) => { emit(e, code); code.push(Instruction::Assign(n)); }
             Kind::Print(e) => { emit(e, code); code.push(Instruction::Print); }
-            Kind::Evaluate(e) => { emit(e, code); code.push(if interactive { Instruction::Print } else { Instruction::Pop }); }
+            Kind::Evaluate(e) => { emit(e, code); code.push(if interactive { Instruction::Display } else { Instruction::Pop }); }
             Kind::If(cond, yes, no) => {
                 emit(cond, code);
                 let branch = code.len();

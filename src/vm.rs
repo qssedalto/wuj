@@ -78,8 +78,21 @@ impl Vm {
     }
 
     pub fn run(&mut self, code: &[Instruction]) -> Result<Vec<String>, String> {
-        let mut frames = vec![Frame::new("主程序".into(), Arc::from(code), None)];
         let mut output = Vec::new();
+        self.run_with_output(code, |text| {
+            output.push(text.to_owned());
+            Ok(())
+        })?;
+        Ok(output)
+    }
+
+    /// Execute with a streaming output sink. Already emitted output survives errors.
+    pub fn run_with_output(
+        &mut self,
+        code: &[Instruction],
+        mut output: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut frames = vec![Frame::new("主程序".into(), Arc::from(code), None)];
         let mut steps = 0;
         loop {
             let depth = frames.len();
@@ -92,7 +105,7 @@ impl Vm {
                     if !frame.stack.is_empty() || !frame.ranges.is_empty() {
                         return Err(trace(&frames, "字节码执行结束时栈不平衡"));
                     }
-                    return Ok(output);
+                    return Ok(());
                 }
                 if steps >= self.instruction_limit {
                     return Err(trace(&frames, "超过字节码执行步数上限"));
@@ -109,7 +122,7 @@ impl Vm {
         }
     }
 
-    fn step(&mut self, frames: &mut Vec<Frame>, instruction: Instruction, output: &mut Vec<String>) -> Result<(), String> {
+    fn step(&mut self, frames: &mut Vec<Frame>, instruction: Instruction, output: &mut impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
         let depth = frames.len();
         let frame = frames.last_mut().ok_or("调用栈为空")?;
         match instruction {
@@ -144,7 +157,18 @@ impl Vm {
                 let b = boolean(frame.pop()?)?;
                 frame.stack.push(Value::Bool(b));
             }
-            Instruction::Print => output.push(frame.pop()?.to_string()),
+            Instruction::Print => output(&frame.pop()?.to_string())?,
+            Instruction::Display => {
+                let value = frame.pop()?;
+                if value != Value::Null {
+                    let text = match &value {
+                        Value::Text(s) => format!("{s:?}"),
+                        _ => value.to_string(),
+                    };
+                    output(&text)?;
+                    self.globals.insert("_".into(), value);
+                }
+            }
             Instruction::Pop => { frame.pop()?; }
             Instruction::Jump(target) => frame.pc = target,
             Instruction::JumpIfFalse(target) => {

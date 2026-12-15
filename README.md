@@ -2,7 +2,7 @@
 
 Wuj（甲 & 戊）是一门中文原生语法的实验性编程语言，使用 Rust 实现独立字节码虚拟机，零第三方依赖，不转译为 Python。原名天枢（Tianshu），本仓库延续原有 Git 历史。
 
-## 0.4.0 开发版
+## 0.4.1 开发版
 
 - 五种值：整数、浮点数、布尔值、文本、空。
 - 数学符号、逻辑短路、条件分支、范围循环和条件循环。
@@ -19,6 +19,9 @@ Wuj（甲 & 戊）是一门中文原生语法的实验性编程语言，使用 R
     cargo build --release
     ./target/release/wuj --version
     ./target/release/wuj
+    ./target/release/wuj examples/函数.wuj
+    ./target/release/wuj -q
+    ./target/release/wuj -c '输出 2 + 3'
     ./target/release/wuj run examples/函数.wuj
     ./target/release/wuj dis examples/函数.wuj
     ./target/release/wuj check examples/函数.wuj
@@ -34,7 +37,9 @@ Wuj（甲 & 戊）是一门中文原生语法的实验性编程语言，使用 R
 
     输出 阶乘（10）
 
-预期输出 3628800。REPL 输入退出结束。
+预期输出 3628800。
+
+交互式提示符采用 >>> 和 ...；脚本及管道模式不输出横幅或提示符。详情见 [CLI 设计](docs/cli.md)。
 
 ## 架构
 

@@ -82,7 +82,7 @@ fn function_local_bindings_and_global_reads() {
 fn function_repl_and_null_returns() {
     let mut vm = Vm::default();
     vm.line("函数 空函数（）：\n结束", true).unwrap();
-    assert_eq!(vm.line("空函数（）", true).unwrap(), ["空"]);
+    assert!(vm.line("空函数（）", true).unwrap().is_empty());
     assert_eq!(vm.line("空函数（） == 空", true).unwrap(), ["真"]);
 }
 #[test]
